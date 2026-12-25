@@ -1,0 +1,49 @@
+# Copy to terraform.tfvars, which git ignores. This repository is public.
+
+project_id     = "your-project-id"
+portal_domain  = "portal.example.com"
+booking_domain = "book-api.example.com"
+alert_email    = "you@example.com"
+
+tenant = {
+  id     = "example-practice" # permanent: every record is stored under it
+  name   = "Example Practice"
+  domain = "example.com"
+}
+
+staff = {
+  "owner@example.com"     = "Admin"
+  "frontdesk@example.com" = "Staff"
+}
+
+google_oauth_client_id = "000000000000-example.apps.googleusercontent.com"
+
+# deploy_services            = true  # after bootstrap.sh and the first image push
+# database_high_availability = true  # before the practice relies on it
+# dns_live                   = true  # after both host names point here
+
+# Optional features. Settings are the same as on Azure (infrastructure/azure/container-apps.bicep).
+#
+# extra_env = {
+#   scheduling = {
+#     # Zocdoc: use the same reference as the practice's Zocdoc settings in the Portal.
+#     SchedulingCredentials__example-zocdoc__ClientId = "..."
+#   }
+#   intake = {
+#     ZocdocWebhooks__Integrations__0__IntegrationId = "..."
+#     ZocdocWebhooks__Integrations__0__TenantId      = "example-practice"
+#     ZocdocWebhooks__Integrations__0__Enabled       = "true"
+#   }
+#   portal = {
+#     PayerConnectivity__DefaultEligibility = "Clearinghouse"
+#   }
+# }
+# extra_secret_env = {
+#   scheduling = {
+#     SchedulingCredentials__example-zocdoc__ClientSecret  = "zocdoc-client-secret"
+#     SchedulingCredentials__example-zocdoc__WebhookSecret = "zocdoc-webhook-secret"
+#   }
+#   intake = {
+#     ZocdocWebhooks__Integrations__0__WebhookSecret = "zocdoc-webhook-secret"
+#   }
+# }

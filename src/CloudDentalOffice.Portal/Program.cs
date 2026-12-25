@@ -16,7 +16,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using MudBlazor;
 using MudBlazor.Services;
+using CloudDentalOffice.CloudRun;
 using CloudDentalOffice.Messaging;
+using Microsoft.AspNetCore.DataProtection;
 using CloudDentalOffice.Portal.Services.Stedi;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -103,6 +105,9 @@ authBuilder.AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<JwtSettings>((options, jwtSettings) =>
         options.TokenValidationParameters = jwtSettings.CreateValidationParameters());
+
+// Google Cloud: the Portal signs staff in with Google itself (StaffAuth:Provider = Google).
+StaffGoogleSignIn.Add(builder, authBuilder);
 
 // Configure Azure AD Multi-tenant (if enabled)
 if (azureAdEnabled)
@@ -273,6 +278,20 @@ if (!builder.Environment.IsDevelopment())
             new Azure.Identity.DefaultAzureCredential());
     }
 }
+
+// Sign-in cookies are encrypted with the data protection keys. Containers lose theirs on
+// every restart, so keep them in the database or each deployment signs everyone out.
+var persistDataProtectionKeys = builder.Configuration.GetValue("DataProtection:PersistToDatabase", false);
+if (persistDataProtectionKeys)
+{
+    builder.Services.AddDbContext<DataProtectionKeysDbContext>(options =>
+        PortalDatabase.Configure(options, databaseProvider, connectionString, isDevelopment: false));
+    builder.Services.AddDataProtection()
+        .SetApplicationName("CloudDentalOffice.Portal")
+        .PersistKeysToDbContext<DataProtectionKeysDbContext>();
+}
+
+builder.Services.AddCloudRunServiceIdentity(builder.Configuration);
 
 // Add application services
 // Patients live only in the Portal database. SchedulingService resolves Zocdoc patients
@@ -501,6 +520,15 @@ builder.Services.AddScoped<AuthenticationStateProvider, PortalAuthStateProvider>
 var jwtSettings = JwtSettings.Resolve(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(jwtSettings);
 
+// Cloud Run publishes one port per service, so the internal patient endpoint runs as a second
+// copy of the Portal there. Only the staff copy may run the background workers.
+if (!builder.Configuration.GetValue("BackgroundWorkers:Enabled", true))
+{
+    foreach (var worker in builder.Services.Where(service => service.ServiceType == typeof(IHostedService) &&
+                 service.ImplementationType?.Assembly == typeof(Program).Assembly).ToList())
+        builder.Services.Remove(worker);
+}
+
 var app = builder.Build();
 
 // Fail at startup, not on the first booking, when the practice's time zone can't be resolved.
@@ -558,6 +586,9 @@ using (var scope = app.Services.CreateScope())
         await ImportedRecordLinkSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
         await ImportRunSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
         await PracticeBillingProfileSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
+
+        if (persistDataProtectionKeys)
+            await scope.ServiceProvider.GetRequiredService<DataProtectionKeysDbContext>().EnsureTableAsync();
 
         await InitialTenantBootstrap.ApplyAsync(dbContext, builder.Configuration);
 

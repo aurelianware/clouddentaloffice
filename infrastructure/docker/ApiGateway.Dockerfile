@@ -4,6 +4,7 @@ WORKDIR /app
 FROM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS build
 WORKDIR /src
 COPY ["Directory.Build.props", "."]
+COPY ["src/Shared/CloudDentalOffice.CloudRun/CloudDentalOffice.CloudRun.csproj", "src/Shared/CloudDentalOffice.CloudRun/"]
 COPY ["src/Services/ApiGateway/ApiGateway.csproj", "src/Services/ApiGateway/"]
 RUN dotnet restore "src/Services/ApiGateway/ApiGateway.csproj"
 COPY . .

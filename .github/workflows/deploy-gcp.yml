@@ -1,0 +1,100 @@
+name: Deploy to Google Cloud
+
+# Builds the images and rolls them out to Cloud Run. Off until the repository variables
+# from `terraform output github_variables` are set. Infrastructure and settings are
+# changed with Terraform, not here; see docs/operations/google-cloud-deployment.md.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # sign in to Google Cloud without a stored key
+
+concurrency:
+  group: deploy-gcp-production
+  cancel-in-progress: false
+
+env:
+  IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+  IMAGES: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/clouddental
+
+jobs:
+  validate-manual:
+    name: Validate manual deployment
+    if: ${{ github.event_name == 'workflow_dispatch' && vars.GCP_PROJECT_ID != '' }}
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build ${{ matrix.image }}
+    needs: [validate-manual]
+    if: >-
+      ${{ !cancelled() && vars.GCP_PROJECT_ID != '' && github.ref == 'refs/heads/main' &&
+          ((github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.conclusion == 'success') ||
+           needs.validate-manual.result == 'success') }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { image: portal, dockerfile: Portal }
+          - { image: api-gateway, dockerfile: ApiGateway }
+          - { image: scheduling-service, dockerfile: SchedulingService }
+          - { image: intake-service, dockerfile: IntakeService }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.IMAGE_TAG }}
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Build and push
+        run: |
+          set -euo pipefail
+          gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
+          docker build -f "infrastructure/docker/${{ matrix.dockerfile }}.Dockerfile" \
+            -t "$IMAGES/${{ matrix.image }}:$IMAGE_TAG" -t "$IMAGES/${{ matrix.image }}:latest" .
+          docker push --all-tags "$IMAGES/${{ matrix.image }}"
+
+  deploy:
+    name: Roll out
+    needs: [build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      # When merges land close together, an older commit's run can finish last. Its images
+      # stay available, but only the newest commit on main is rolled out.
+      - name: Check commit is still main
+        id: main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER }}
+      - uses: google-github-actions/setup-gcloud@v3
+      # One at a time, called services first. patient-api and portal share an image and a
+      # database, so only one of them may update the schema at once. A version that doesn't
+      # become healthy gets no traffic: the step fails and the previous one keeps serving.
+      - name: Update Cloud Run services
+        if: ${{ steps.main.outputs.sha == env.IMAGE_TAG }}
+        run: |
+          set -euo pipefail
+          existing=$(gcloud run services list --project "${{ vars.GCP_PROJECT_ID }}" \
+            --region "${{ vars.GCP_REGION }}" --format='value(metadata.name)')
+          if ! grep -qx portal <<<"$existing"; then
+            echo "::notice::Images are pushed. The services don't exist yet: set deploy_services = true and run terraform apply."
+            exit 0
+          fi
+          for target in patient-api=portal scheduling-service=scheduling-service \
+                        api-gateway=api-gateway portal=portal intake-service=intake-service; do
+            gcloud run services update "${target%%=*}" --project "${{ vars.GCP_PROJECT_ID }}" \
+              --region "${{ vars.GCP_REGION }}" --image "$IMAGES/${target##*=}:$IMAGE_TAG" --quiet
+          done

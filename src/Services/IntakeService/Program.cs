@@ -12,6 +12,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.Metrics;
 using CloudDentalOffice.Contracts.Events;
 using CloudDentalOffice.Contracts.Scheduling;
+using CloudDentalOffice.CloudRun;
 using CloudDentalOffice.Messaging;
 using Microsoft.EntityFrameworkCore;
 
@@ -23,6 +24,7 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddCloudRunServiceIdentity(builder.Configuration);
 builder.Services.AddSingleton<ZocdocWebhookMetrics>();
 builder.Services.AddSingleton<StripeWebhookMetrics>();
 builder.Services.AddDbContext<IntakeDbContext>(options =>
@@ -69,6 +71,17 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     foreach (var value in builder.Configuration.GetSection("TrustedProxies").Get<string[]>() ?? [])
         if (IPAddress.TryParse(value, out var address)) options.KnownProxies.Add(address);
+
+    // Behind the Google Cloud load balancer the container is reachable only through
+    // the platform, from addresses that aren't fixed. The load balancer appends
+    // "client-ip,load-balancer-ip", so exactly that many entries (2) are trusted and
+    // anything the client sent itself is ignored.
+    if (builder.Configuration.GetValue("PlatformProxyHops", 0) is > 0 and var hops)
+    {
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+        options.ForwardLimit = hops;
+    }
 });
 
 // Rate limit by the connection address after ASP.NET Core has accepted forwarded

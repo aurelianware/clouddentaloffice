@@ -302,6 +302,8 @@ CI / Build
 CI / Tests
 ```
 
+To run on Google Cloud, see [docs/operations/google-cloud-deployment.md](docs/operations/google-cloud-deployment.md).
+
 Azure deployment runs only after the `CI` workflow succeeds for the exact
 `main` commit. Manually dispatched Azure and DOKS deployments invoke the same
 reusable validation workflow before any registry login, image build, push, or

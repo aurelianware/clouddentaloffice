@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @inject AuthenticationStateProvider AuthStateProvider
 @inject NavigationManager Navigation
+@inject IConfiguration Configuration
 @inject IWebHostEnvironment HostEnvironment
 @using CloudDentalOffice.Portal.Services.Auth
 @using CloudDentalOffice.Portal.Theming
@@ -137,7 +138,8 @@
         if (AuthStateProvider is PortalAuthStateProvider authProvider)
         {
             await authProvider.LogoutAsync();
-            Navigation.NavigateTo("/login", true);
+            Navigation.NavigateTo(
+                StaffGoogleSignIn.IsEnabled(Configuration) ? StaffGoogleSignIn.SignOutPath : "/login", true);
         }
     }
 }

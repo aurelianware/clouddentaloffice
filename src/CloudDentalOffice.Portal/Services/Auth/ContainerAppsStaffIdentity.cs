@@ -6,6 +6,35 @@ namespace CloudDentalOffice.Portal.Services.Auth;
 
 public sealed record StaffAccessEntry(string Email, string Role);
 
+/// <summary>Maps a verified Google email to the staff identity configured for it, or null when it isn't listed.</summary>
+public static class StaffAllowlist
+{
+    public static ClaimsPrincipal? Resolve(IConfiguration configuration, string authenticationType,
+        string email, string? name, string? providerId, string? identityProvider)
+    {
+        var allowed = configuration.GetSection("StaffAuth:Users").Get<List<StaffAccessEntry>>() ?? [];
+        var access = allowed.FirstOrDefault(entry =>
+            string.Equals(entry.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase));
+        if (access is null) return null;
+
+        var tenantId = configuration.GetValue<string>("StaffAuth:TenantId") ?? "third-set-smiles";
+        var role = string.IsNullOrWhiteSpace(access.Role) ? "Staff" : access.Role.Trim();
+
+        var claims = new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, providerId ?? email),
+            new Claim(ClaimTypes.Name, name ?? email),
+            new Claim(ClaimTypes.Email, email),
+            new Claim(ClaimTypes.Role, role),
+            new Claim("tenant_id", tenantId),
+            new Claim("TenantId", tenantId),
+            new Claim("identity_provider", identityProvider ?? "google")
+        };
+
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType));
+    }
+}
+
 public static class ContainerAppsStaffIdentity
 {
     public const string PrincipalHeader = "X-MS-CLIENT-PRINCIPAL";
@@ -35,28 +64,10 @@ public static class ContainerAppsStaffIdentity
             ?.Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(email)) return null;
 
-        var allowed = configuration.GetSection("StaffAuth:Users").Get<List<StaffAccessEntry>>() ?? [];
-        var access = allowed.FirstOrDefault(entry =>
-            string.Equals(entry.Email?.Trim(), email, StringComparison.OrdinalIgnoreCase));
-        if (access is null) return null;
-
-        var tenantId = configuration.GetValue<string>("StaffAuth:TenantId") ?? "third-set-smiles";
-        var name = ClaimValue(sourceClaims, ClaimTypes.Name, "name") ?? email;
-        var providerId = source?.UserId ?? ClaimValue(sourceClaims, ClaimTypes.NameIdentifier, "sub") ?? email;
-        var role = string.IsNullOrWhiteSpace(access.Role) ? "Staff" : access.Role.Trim();
-
-        var claims = new[]
-        {
-            new Claim(ClaimTypes.NameIdentifier, providerId),
-            new Claim(ClaimTypes.Name, name),
-            new Claim(ClaimTypes.Email, email),
-            new Claim(ClaimTypes.Role, role),
-            new Claim("tenant_id", tenantId),
-            new Claim("TenantId", tenantId),
-            new Claim("identity_provider", source?.IdentityProvider ?? "google")
-        };
-
-        return new ClaimsPrincipal(new ClaimsIdentity(claims, AuthenticationType));
+        return StaffAllowlist.Resolve(configuration, AuthenticationType, email,
+            ClaimValue(sourceClaims, ClaimTypes.Name, "name"),
+            source?.UserId ?? ClaimValue(sourceClaims, ClaimTypes.NameIdentifier, "sub"),
+            source?.IdentityProvider);
     }
 
     private static string? ClaimValue(IEnumerable<ClientClaim> claims, params string[] types) =>
@@ -88,6 +99,13 @@ public sealed class StaffAccessMiddleware(RequestDelegate next, IConfiguration c
 {
     public async Task InvokeAsync(HttpContext context)
     {
+        // The Portal signs staff in itself here, so there is no platform proxy to trust.
+        if (StaffGoogleSignIn.IsEnabled(configuration))
+        {
+            await StaffGoogleSignIn.AuthorizeAsync(context, configuration, logger, next);
+            return;
+        }
+
         // Platform health probes reach the container directly, without the
         // Container Apps EasyAuth principal header. They must never be gated by
         // the staff allowlist, or every readiness/liveness probe would 403 and
