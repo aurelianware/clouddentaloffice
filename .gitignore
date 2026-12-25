@@ -37,3 +37,10 @@ wwwroot/lib/
 
 # Publish outputs
 **/publish/
+
+# Terraform (infrastructure/gcp). The provider lock file is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan

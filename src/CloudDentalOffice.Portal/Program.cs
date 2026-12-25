@@ -279,13 +279,16 @@ if (!builder.Environment.IsDevelopment())
     }
 }
 
-// Sign-in cookies and circuit tokens are encrypted with these keys. Keep them somewhere
-// durable so a deployment or restart doesn't sign everyone out.
-if (builder.Configuration["DataProtection:KeysDirectory"] is { Length: > 0 } keysDirectory)
+// Sign-in cookies are encrypted with the data protection keys. Containers lose theirs on
+// every restart, so keep them in the database or each deployment signs everyone out.
+var persistDataProtectionKeys = builder.Configuration.GetValue("DataProtection:PersistToDatabase", false);
+if (persistDataProtectionKeys)
 {
+    builder.Services.AddDbContext<DataProtectionKeysDbContext>(options =>
+        PortalDatabase.Configure(options, databaseProvider, connectionString, isDevelopment: false));
     builder.Services.AddDataProtection()
         .SetApplicationName("CloudDentalOffice.Portal")
-        .PersistKeysToFileSystem(new DirectoryInfo(keysDirectory));
+        .PersistKeysToDbContext<DataProtectionKeysDbContext>();
 }
 
 builder.Services.AddCloudRunServiceIdentity(builder.Configuration);
@@ -514,6 +517,15 @@ builder.Services.AddScoped<AuthenticationStateProvider, PortalAuthStateProvider>
 var jwtSettings = JwtSettings.Resolve(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(jwtSettings);
 
+// Cloud Run publishes one port per service, so the internal patient endpoint runs as a second
+// copy of the Portal there. Only the staff copy may run the background workers.
+if (!builder.Configuration.GetValue("BackgroundWorkers:Enabled", true))
+{
+    foreach (var worker in builder.Services.Where(service => service.ServiceType == typeof(IHostedService) &&
+                 service.ImplementationType?.Assembly == typeof(Program).Assembly).ToList())
+        builder.Services.Remove(worker);
+}
+
 var app = builder.Build();
 
 if (jwtSettings.UsesEphemeralKey)
@@ -567,6 +579,9 @@ using (var scope = app.Services.CreateScope())
         await FeeScheduleSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
         await ImportedRecordLinkSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
         await PracticeBillingProfileSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
+
+        if (persistDataProtectionKeys)
+            await scope.ServiceProvider.GetRequiredService<DataProtectionKeysDbContext>().EnsureTableAsync();
 
         await InitialTenantBootstrap.ApplyAsync(dbContext, builder.Configuration);
 

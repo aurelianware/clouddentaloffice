@@ -1,15 +1,22 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using CloudDentalOffice.Portal.Services.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 
 namespace CloudDentalOffice.Portal.Tests;
 
@@ -28,6 +35,31 @@ public sealed class StaffGoogleSignInTests : IDisposable
         Assert.Equal("accounts.google.com", response.Headers.Location!.Host);
         Assert.Contains("redirect_uri=https%3A%2F%2Flocalhost%2Fsignin-google", response.Headers.Location.Query);
         Assert.Contains("code_challenge=", response.Headers.Location.Query);
+    }
+
+    [Theory]
+    [InlineData(StaffEmail, true, HttpStatusCode.OK)]
+    [InlineData("stranger@example.test", true, HttpStatusCode.Forbidden)]
+    [InlineData(StaffEmail, false, HttpStatusCode.Unauthorized)]
+    public async Task Signing_in_with_Google_opens_the_Portal_only_for_verified_staff(
+        string email, bool verified, HttpStatusCode expected)
+    {
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false
+        });
+        using var page = new HttpRequestMessage(HttpMethod.Get, "/patients");
+        page.Headers.Add("Accept", "text/html");
+        var challenge = QueryHelpers.ParseQuery((await client.SendAsync(page)).Headers.Location!.Query);
+        FakeGoogle.IdToken = FakeGoogle.Issue(email, verified, challenge["nonce"]!);
+
+        // Google sends the browser back with a code, which the Portal exchanges for the ID token.
+        var callback = await client.PostAsync(StaffGoogleSignIn.CallbackPath, new FormUrlEncodedContent(
+            new Dictionary<string, string> { ["code"] = "code", ["state"] = challenge["state"]! }));
+
+        if (verified) Assert.Equal("/patients", callback.Headers.Location?.OriginalString);
+        else Assert.Equal(HttpStatusCode.BadRequest, callback.StatusCode);
+        Assert.Equal(expected, (await client.GetAsync("/api/patient-statements")).StatusCode);
     }
 
     [Theory]
@@ -64,6 +96,40 @@ public sealed class StaffGoogleSignInTests : IDisposable
     [Fact]
     public async Task Health_probe_needs_no_session() =>
         Assert.Equal(HttpStatusCode.OK, (await Get("/health/ready")).StatusCode);
+
+    [Fact]
+    public void Session_survives_a_restart_when_keys_are_kept_in_the_database()
+    {
+        var database = Path.Combine(Path.GetTempPath(), $"cdo-keys-{Guid.NewGuid():N}.db");
+        void Persist(IWebHostBuilder builder)
+        {
+            builder.UseSetting("DataProtection:PersistToDatabase", "true");
+            builder.UseSetting("ConnectionStrings:DefaultConnection", $"Data Source={database}");
+        }
+        try
+        {
+            string sealedBefore;
+            using (var before = new PortalFactory(Persist))
+                sealedBefore = Protector(before).Protect("session");
+            using var after = new PortalFactory(Persist);
+            Assert.Equal("session", Protector(after).Unprotect(sealedBefore));
+        }
+        finally { File.Delete(database); }
+
+        static IDataProtector Protector(PortalFactory factory) =>
+            factory.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("test");
+    }
+
+    [Fact]
+    public void Internal_copy_of_the_Portal_runs_no_background_workers()
+    {
+        static int Workers(PortalFactory factory) => factory.Services.GetServices<IHostedService>()
+            .Count(service => service.GetType().Assembly == typeof(Program).Assembly);
+
+        using var internalCopy = new PortalFactory(builder => builder.UseSetting("BackgroundWorkers:Enabled", "false"));
+        Assert.Equal(0, Workers(internalCopy));
+        Assert.NotEqual(0, Workers(_factory));
+    }
 
     [Theory]
     [InlineData("true", true)]
@@ -105,11 +171,43 @@ public sealed class StaffGoogleSignInTests : IDisposable
         }) builder.UseSetting(key, value);
         // Google's published endpoints, without fetching them.
         builder.ConfigureTestServices(services => services.PostConfigure<OpenIdConnectOptions>(StaffGoogleSignIn.GoogleScheme,
-            options => options.Configuration = new OpenIdConnectConfiguration
+            options =>
+            {
+                var configuration = new OpenIdConnectConfiguration
+                {
+                    Issuer = "https://accounts.google.com",
+                    AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth",
+                    TokenEndpoint = "https://oauth2.googleapis.com/token"
+                };
+                configuration.SigningKeys.Add(FakeGoogle.Key);
+                options.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+                options.Backchannel = new HttpClient(new FakeGoogle());
+            }));
+    }
+
+    private sealed class FakeGoogle : HttpMessageHandler
+    {
+        public static readonly SymmetricSecurityKey Key = new("fake-google-signing-key-1234567890"u8.ToArray());
+        public static string IdToken { get; set; } = "";
+
+        public static string Issue(string email, bool verified, string nonce) =>
+            new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
             {
                 Issuer = "https://accounts.google.com",
-                AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth"
-            }));
+                Audience = "client-id",
+                Expires = DateTime.UtcNow.AddHours(1),
+                SigningCredentials = new SigningCredentials(Key, SecurityAlgorithms.HmacSha256),
+                Claims = new Dictionary<string, object>
+                {
+                    ["sub"] = "1", ["name"] = "Staff User", ["email"] = email, ["email_verified"] = verified, ["nonce"] = nonce
+                }
+            });
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage
+            {
+                Content = JsonContent.Create(new { access_token = "access", token_type = "Bearer", id_token = IdToken })
+            });
     }
 
     private Action<HttpRequestMessage> WithSession(string email) => request =>

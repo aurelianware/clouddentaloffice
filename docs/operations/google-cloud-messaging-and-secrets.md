@@ -1,6 +1,6 @@
 # Messaging and secrets on Google Cloud
 
-Cloud Dental Office is moving from Azure Container Apps to Google Cloud Run. Until the cutover, the same images run on both clouds: two settings choose the message broker and the secret store, and Azure stays the default.
+Cloud Dental Office is moving from Azure Container Apps to Google Cloud Run. The setup that applies these settings is in [google-cloud-deployment.md](google-cloud-deployment.md). Until the cutover, the same images run on both clouds: two settings choose the message broker and the secret store, and Azure stays the default.
 
 ## Message broker
 
@@ -12,7 +12,7 @@ Bound from the `ServiceBus` section in IntakeService, SchedulingService and the 
 | `ServiceBus__ConnectionString` | Service Bus connection string | not used |
 | `ServiceBus__PubSubProjectId` | not used | project that holds the topics |
 
-Topic and subscription names are the same on both brokers (`booking-requests`/`scheduling`, `scheduling-availability`/`zocdoc`, `zocdoc-webhooks`/`scheduling`, `appointment-lifecycle`/`zocdoc`, `stripe-webhooks`/`portal`, `coverage-intake`/`portal`). Without the chosen provider's settings, publishing is a logged no-op and consumers stay idle, as before.
+Topic names are the same on both brokers. Pub/Sub subscription names must be unique in the project, so there each one is `{topic}-{subscription}`, such as `booking-requests-scheduling`. The pairs are (`booking-requests`/`scheduling`, `scheduling-availability`/`zocdoc`, `zocdoc-webhooks`/`scheduling`, `appointment-lifecycle`/`zocdoc`, `stripe-webhooks`/`portal`, `coverage-intake`/`portal`). Without the chosen provider's settings, publishing is a logged no-op and consumers stay idle, as before.
 
 Every consumer goes through `IMessageSubscriber`, one message at a time, and settles each message by completing it, returning it for retry, or dead-lettering it with a reason. On Pub/Sub:
 

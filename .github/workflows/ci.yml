@@ -137,3 +137,26 @@ jobs:
           dotnet ef migrations has-pending-model-changes
           --project src/Services/IntakeService/IntakeService.csproj
           --startup-project src/Services/IntakeService/IntakeService.csproj
+
+  google-cloud-config:
+    name: Google Cloud configuration
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure/gcp
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+
+      # Plans everything against a stand-in provider; needs no Google Cloud account.
+      - name: Check formatting and plan
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test

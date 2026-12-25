@@ -148,7 +148,8 @@ public sealed class ExternalPatientMatcher(CloudDentalDbContext db)
             if (known is not null) return new MatchOrCreateExternalPatientResult(known.PatientId, false);
         }
 
-        var dob = request.DateOfBirth.ToDateTime(TimeOnly.MinValue);
+        // PostgreSQL refuses to compare a timestamp with a DateTime that isn't marked UTC.
+        var dob = request.DateOfBirth.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         var firstName = request.FirstName.Trim().ToLower();
         var lastName = request.LastName.Trim().ToLower();
         var candidates = await patients.Where(x =>
@@ -165,7 +166,7 @@ public sealed class ExternalPatientMatcher(CloudDentalDbContext db)
         var patient = new Patient
         {
             TenantId = tenantId, FirstName = request.FirstName.Trim(), LastName = request.LastName.Trim(),
-            DateOfBirth = DateTime.SpecifyKind(dob, DateTimeKind.Utc), Gender = request.Gender ?? "U",
+            DateOfBirth = dob, Gender = request.Gender ?? "U",
             Email = request.Email, PrimaryPhone = request.Phone, Status = "Active", CreatedDate = DateTime.UtcNow
         };
         db.Patients.Add(patient);
