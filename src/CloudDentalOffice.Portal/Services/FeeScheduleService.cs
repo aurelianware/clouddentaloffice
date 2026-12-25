@@ -68,7 +68,8 @@ public sealed class FeeScheduleService(DbContextOptions<CloudDentalDbContext> op
         return await db.PracticeFeeSchedules.AsNoTracking().OrderBy(x => x.Name).ToListAsync();
     }
 
-    public async Task ImportAsync(IReadOnlyList<FeeSchedulePreview> previews, string? defaultName)
+    public async Task ImportAsync(IReadOnlyList<FeeSchedulePreview> previews, string? defaultName,
+        IReadOnlyDictionary<string, ImportFile>? files = null)
     {
         RequireManager();
         if (previews.Count is < 1 or > 20 || previews.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != previews.Count)
@@ -93,6 +94,8 @@ public sealed class FeeScheduleService(DbContextOptions<CloudDentalDbContext> op
             }
             item.EntriesJson = JsonSerializer.Serialize(preview.Entries);
             item.ImportedAt = DateTime.UtcNow;
+            ImportRunService.Record(db, tenant, ImportRunKinds.FeeSchedule, files?.GetValueOrDefault(preview.Name), preview.Entries.Count,
+                $"Imported fee schedule {preview.Name} with {preview.Entries.Count} codes.", [], item.ImportedAt);
             if (defaultName is not null) item.IsPracticeDefault = item.Name.Equals(defaultName, StringComparison.OrdinalIgnoreCase);
         }
         // The transaction includes clearing the old default and importing every schedule.

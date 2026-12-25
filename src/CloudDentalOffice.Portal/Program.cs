@@ -380,6 +380,8 @@ builder.Services.AddScoped<IProviderService, ProviderServiceImpl>();
 builder.Services.AddScoped<IProcedureCodeService, ProcedureCodeServiceImpl>();
 builder.Services.AddScoped<FeeScheduleService>();
 builder.Services.AddScoped<DentrixPatientImportService>();
+builder.Services.AddScoped<ImportRunService>();
+builder.Services.AddScoped<DentrixComparisonService>();
 builder.Services.AddScoped<IBillingService, BillingService>();
 builder.Services.AddScoped<IPatientAccountService, PatientAccountService>();
 builder.Services.AddScoped<IPatientResponsibilityService, PatientResponsibilityService>();
@@ -554,6 +556,7 @@ using (var scope = app.Services.CreateScope())
         await CoverageIntakeSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
         await FeeScheduleSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
         await ImportedRecordLinkSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
+        await ImportRunSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
         await PracticeBillingProfileSchemaReconciliation.ApplyAsync(dbContext, databaseProvider, logger);
 
         await InitialTenantBootstrap.ApplyAsync(dbContext, builder.Configuration);
