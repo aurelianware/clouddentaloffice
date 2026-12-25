@@ -43,7 +43,8 @@ builder.Services.AddOptions<IntegrationInboxOptions>()
 builder.Services.AddHttpClient<IPublicSchedulingClient, PublicSchedulingClient>(client =>
 {
     client.BaseAddress = new Uri(builder.Configuration["Services:SchedulingService"] ?? "http://scheduling-service:5102/");
-    client.Timeout = TimeSpan.FromSeconds(5);
+    // Long enough for a sleeping SchedulingService to start on Cloud Run.
+    client.Timeout = TimeSpan.FromSeconds(15);
 });
 
 builder.Services.AddOptions<PublicBookingOptions>()

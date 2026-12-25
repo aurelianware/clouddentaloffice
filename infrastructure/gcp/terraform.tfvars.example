@@ -19,7 +19,8 @@ staff = {
 google_oauth_client_id = "000000000000-example.apps.googleusercontent.com"
 
 # deploy_services            = true  # after bootstrap.sh and the first image push
-# database_high_availability = true  # before the practice relies on it
+# database_tier              = "db-custom-1-3840" # before the practice relies on it
+# database_high_availability = true               # optional standby; doubles the database price
 # dns_live                   = true  # after both host names point here
 
 # Optional features. Settings are the same as on Azure (infrastructure/azure/container-apps.bicep).

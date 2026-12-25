@@ -66,6 +66,14 @@ run "services" {
     error_message = "Every consumer needs its own subscription."
   }
   assert {
+    condition     = local.zocdoc_webhooks && length(google_cloud_scheduler_job.wake) == 2
+    error_message = "Zocdoc webhooks need scheduling awake, and both sleeping services need the wake-up job."
+  }
+  assert {
+    condition     = keys(google_monitoring_uptime_check_config.public) == ["portal"]
+    error_message = "An uptime check on a sleeping service would keep it awake and billed all month."
+  }
+  assert {
     condition     = contains(output.bootstrap.provided_secrets, "zocdoc-webhook-secret")
     error_message = "bootstrap.sh must ask for secrets used by optional features."
   }

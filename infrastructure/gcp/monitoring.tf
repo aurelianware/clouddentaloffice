@@ -5,8 +5,9 @@ resource "google_monitoring_notification_channel" "email" {
   depends_on   = [google_project_service.apis]
 }
 
+# Only the Portal: a check every minute would keep the booking API awake all month.
 resource "google_monitoring_uptime_check_config" "public" {
-  for_each     = var.dns_live ? local.public_hosts : {}
+  for_each     = var.dns_live ? { portal = var.portal_domain } : {}
   display_name = each.value
   timeout      = "10s"
   period       = "60s"

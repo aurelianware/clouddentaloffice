@@ -34,7 +34,7 @@ variable "booking_domain" {
 }
 
 variable "dns_live" {
-  description = "Turn on after both host names point at the load balancer. Starts the uptime checks."
+  description = "Turn on after both host names point at the load balancer. Keeps the Portal running and starts its uptime check."
   type        = bool
   default     = false
 }
@@ -69,9 +69,9 @@ variable "google_oauth_client_id" {
 }
 
 variable "database_tier" {
-  description = "Cloud SQL machine type. Shared-core types have no uptime commitment."
+  description = "Cloud SQL machine type. db-g1-small is for setup and testing: Google gives it no uptime commitment. Use db-custom-1-3840 before the practice relies on it."
   type        = string
-  default     = "db-custom-1-3840"
+  default     = "db-g1-small"
 }
 
 variable "database_high_availability" {
