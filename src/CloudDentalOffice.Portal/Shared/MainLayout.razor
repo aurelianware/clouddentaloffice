@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @inject AuthenticationStateProvider AuthStateProvider
 @inject NavigationManager Navigation
+@inject IWebHostEnvironment HostEnvironment
 @using CloudDentalOffice.Portal.Services.Auth
 @using CloudDentalOffice.Portal.Theming
 
@@ -62,7 +63,11 @@
                 <MudNavGroup Title="Clinical" Icon="@Icons.Material.Filled.MedicalServices" Expanded="true">
                     <MudNavLink Href="/chart" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Medication">Clinical chart</MudNavLink>
                     <MudNavLink Href="/treatment-plans" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Assignment">Treatment plans</MudNavLink>
-                    <MudNavLink Href="/prescriptions" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.LocalPharmacy">e-Prescribe</MudNavLink>
+                    @* A simulation until a real prescribing service is connected, so staff never see it. *@
+                    @if (HostEnvironment.IsDevelopment())
+                    {
+                        <MudNavLink Href="/prescriptions" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.LocalPharmacy">e-Prescribe (simulation)</MudNavLink>
+                    }
                 </MudNavGroup>
 
                 <MudNavGroup Title="Insurance & claims" Icon="@Icons.Material.Filled.CloudSync" Expanded="true">

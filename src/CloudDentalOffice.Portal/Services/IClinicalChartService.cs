@@ -36,6 +36,10 @@ public class ClinicalNoteDto
     public string NoteType { get; set; } = "Clinical"; // Clinical, Alert, Condition
 }
 
+/// <summary>
+/// Medical history on file. An empty list means nothing has been recorded. It never means
+/// the patient has no allergies, conditions or medications.
+/// </summary>
 public class PatientMedicalInfoDto
 {
     public List<string> Allergies { get; set; } = new();

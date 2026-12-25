@@ -172,6 +172,69 @@ public sealed class PracticeBillingProfileTests : IDisposable
         Assert.Contains("Providers", error.Message);
     }
 
+    [Theory]
+    [InlineData("M", "M")]
+    [InlineData("Male", "M")]
+    [InlineData("F", "F")]
+    [InlineData("O", "U")]
+    [InlineData("U", "U")]
+    public async Task The_837D_carries_the_patients_own_sex(string gender, string expected)
+    {
+        var segments = await Build837D(gender);
+
+        Assert.Contains($"DMG*D8*19880502*{expected}", segments);
+        Assert.Contains(segments, s => s.StartsWith("SBR*P*18*"));
+        Assert.Contains("NM1*IL*1*HALE*ROWAN*****MI*M100", segments);
+        Assert.DoesNotContain(segments, s => s.StartsWith("PAT*") || s.StartsWith("NM1*QC"));
+    }
+
+    [Theory]
+    [InlineData("Spouse", "01")]
+    [InlineData("Child", "19")]
+    [InlineData("Other", "G8")]
+    public async Task A_dependent_goes_out_under_the_policyholder_in_a_patient_loop(string relationship, string code)
+    {
+        var segments = await Build837D("M", relationship, "Casey", "Hale-Ortiz");
+
+        Assert.Contains("HL*2*1*22*1", segments);
+        Assert.Contains(segments, s => s.StartsWith("SBR*P**"));
+        Assert.Contains("NM1*IL*1*HALE-ORTIZ*CASEY*****MI*M100", segments);
+        var patientLoop = Array.IndexOf(segments, "HL*3*2*23*0");
+        Assert.True(patientLoop > Array.FindIndex(segments, s => s.StartsWith("NM1*PR*")));
+        Assert.Equal(
+            [$"PAT*{code}", "NM1*QC*1*HALE*ROWAN", "N3*10 Mill Ave", "N4*Tempe*AZ*85281", "DMG*D8*19880502*M"],
+            segments.Skip(patientLoop + 1).Take(5));
+        Assert.StartsWith("CLM*", segments[patientLoop + 6]);
+        Assert.Single(segments, s => s.StartsWith("DMG*"));
+    }
+
+    [Theory]
+    [InlineData("Child", null, null, "policyholder's first and last name")]
+    [InlineData(null, "Casey", "Hale", "relationship to the policyholder")]
+    [InlineData("Cousin", "Casey", "Hale", "relationship to the policyholder")]
+    public async Task A_claim_with_an_unclear_policyholder_is_not_built(string? relationship, string? first, string? last, string expected)
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Build837D("F", relationship, first, last));
+
+        Assert.Contains(expected, error.Message);
+    }
+
+    private async Task<string[]> Build837D(string gender, string? relationship = null, string? first = null, string? last = null)
+    {
+        var claim = await SeedClaim();
+        Assert.Empty(await Service(Tenant).SaveAsync(Valid()));
+        await using (var db = Db(Tenant))
+        {
+            (await db.Patients.SingleAsync()).Gender = gender;
+            var coverage = await db.PatientInsurances.SingleAsync();
+            (coverage.RelationshipToSubscriber, coverage.SubscriberFirstName, coverage.SubscriberLastName) = (relationship, first, last);
+            await db.SaveChangesAsync();
+        }
+        await using var read = Db(Tenant);
+        var x12 = await new EdiX12Service(read, NullLogger<EdiX12Service>.Instance).Generate837DTransactionAsync(claim);
+        return x12.Split("~\n", StringSplitOptions.RemoveEmptyEntries);
+    }
+
     private static PracticeBillingProfile Valid() => new()
     {
         LegalName = "Sunrise Dental PLLC",
