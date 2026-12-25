@@ -226,6 +226,7 @@ public sealed class ReviewOutreachTests : IDisposable
         patients.Setup(x => x.GetPatientByIdAsync(PatientId.ToString()))
             .ReturnsAsync(new Patient { PatientId = PatientId, Status = "Active", Email = PatientEmail });
         return new AppointmentServiceHttpClient(http, new FixedTenantProvider("tenant-a"), patients.Object,
+            new PracticeTime(Options.Create(new CoverageVerificationOptions { TimeZoneId = "America/Phoenix" }), _clock),
             NullLogger<AppointmentServiceHttpClient>.Instance, scheduler);
     }
 

@@ -8,6 +8,7 @@
 @inject IProviderService ProviderService
 @inject IEligibilityVerificationService Verification
 @inject PatientContextService PatientContext
+@inject PracticeTime PracticeTime
 @inject NavigationManager Navigation
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
@@ -79,7 +80,7 @@
                 <RowTemplate>
                     <MudTd DataLabel="Time">
                         <MudText Typo="Typo.body2" Style="color: var(--cdo-success); font-weight: bold;">
-                            @context.AppointmentDateTime.ToLocalTime().ToString("hh:mm tt")
+                            @PracticeTime.ToLocal(context.AppointmentDateTime).ToString("hh:mm tt")
                         </MudText>
                     </MudTd>
                     <MudTd DataLabel="Patient">
@@ -142,11 +143,12 @@
     private List<Patient> _allPatients = new();
     private Patient? _selectedPatient = null;
     private bool _loading = true;
-    private DateTime? _selectedDate = DateTime.Today;
+    private DateTime? _selectedDate;
     private string? _errorMessage = null;
 
     protected override async Task OnInitializedAsync()
     {
+        _selectedDate = PracticeTime.Today;
         var patientToLoad = PatientId ?? PatientContext.PatientId;
         if (patientToLoad.HasValue)
         {
@@ -323,7 +325,7 @@
         var patientName = GetPatientName(appointment.PatientId);
         var result = await DialogService.ShowMessageBox(
             "Delete Appointment",
-            $"Are you sure you want to delete the {appointment.AppointmentDateTime.ToLocalTime():g} appointment for {patientName}?",
+            $"Are you sure you want to delete the {PracticeTime.ToLocal(appointment.AppointmentDateTime):g} appointment for {patientName}?",
             yesText: "Delete", cancelText: "Cancel");
 
         if (result == true)

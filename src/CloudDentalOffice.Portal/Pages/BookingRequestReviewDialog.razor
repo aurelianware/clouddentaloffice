@@ -6,6 +6,7 @@
 @inject IDialogService DialogService
 @inject ICoverageIntakeService CoverageIntake
 @inject ISnackbar Snackbar
+@inject PracticeTime PracticeTime
 @inject ILogger<BookingRequestReviewDialog> Logger
 
 <MudDialog>
@@ -14,8 +15,8 @@
             <MudText Typo="Typo.h6">Original website request</MudText>
             <MudText><b>@Request.Name</b> · @Request.Phone · @Request.Email</MudText>
             <MudText>Preferred contact: @BookingRequestDisplay.Contact(Request)</MudText>
-            <MudText>@Request.PatientRelationship patient · Preferred @Request.PreferredStartUtc.ToLocalTime().ToString("f")</MudText>
-            @if (Request.AlternateStartUtc.HasValue) { <MudText>Alternate @Request.AlternateStartUtc.Value.ToLocalTime().ToString("f")</MudText> }
+            <MudText>@Request.PatientRelationship patient · Preferred @PracticeTime.ToLocal(Request.PreferredStartUtc).ToString("f")</MudText>
+            @if (Request.AlternateStartUtc.HasValue) { <MudText>Alternate @PracticeTime.ToLocal(Request.AlternateStartUtc.Value).ToString("f")</MudText> }
             <MudText>Insurance: @BookingRequestDisplay.Insurance(Request)</MudText>
             <MudText>Acquisition: @BookingRequestDisplay.Acquisition(Request)</MudText>
             @if (!string.IsNullOrWhiteSpace(Request.WebsiteRequestId)) { <MudText Typo="Typo.caption">Website request @Request.WebsiteRequestId</MudText> }
@@ -90,7 +91,7 @@
         _providers = (await ProviderService.GetProvidersAsync()).Where(p => p.IsActive).ToList();
         _patient = Request.MatchedPatientId.HasValue ? _patients.FirstOrDefault(p => p.PatientId == Request.MatchedPatientId) : null;
         _potentialMatches = _patients.Where(IsPotentialMatch).ToList();
-        var local = Request.PreferredStartUtc.ToLocalTime();
+        var local = PracticeTime.ToLocal(Request.PreferredStartUtc);
         _date = local.Date;
         _time = local.TimeOfDay;
         _duration = Request.PreferredDurationMinutes is > 0 ? Request.PreferredDurationMinutes.Value : 60;
@@ -141,14 +142,14 @@
         { Snackbar.Add("Select a patient, provider, date, and time.", Severity.Error); return; }
         try
         {
-            var local = DateTime.SpecifyKind(_date.Value.Date.Add(_time.Value), DateTimeKind.Local);
+            var startUtc = PracticeTime.ToUtc(_date.Value.Date.Add(_time.Value));
             Request = await BookingRequests.ApproveAsync(Request.Id, new ApproveBookingRequest
             {
-                PatientId = _patient.PatientId, ProviderId = _providerId, StartTimeUtc = local.ToUniversalTime(),
+                PatientId = _patient.PatientId, ProviderId = _providerId, StartTimeUtc = startUtc,
                 DurationMinutes = _duration, Notes = _staffNotes
             });
             Snackbar.Add("Request approved and appointment scheduled.", Severity.Success);
-            await AskForCoverage(_patient.PatientId, local.ToUniversalTime());
+            await AskForCoverage(_patient.PatientId, startUtc);
             MudDialog.Close(DialogResult.Ok(Request));
         }
         catch (Exception ex) { Snackbar.Add($"Unable to schedule: {ex.Message}", Severity.Error); }

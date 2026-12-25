@@ -115,7 +115,7 @@
                 <MudButton Variant="Variant.Outlined" OnClick="Reconcile" Disabled="_busy" Class="mt-3 ml-2">Reconcile availability</MudButton>
                 <MudTable T="SchedulingAvailabilitySlot" Items="_slots" Dense="true" Hover="true" Class="mt-4">
                     <HeaderContent><MudTh>Start</MudTh><MudTh>End</MudTh><MudTh>Provider</MudTh><MudTh>Location</MudTh><MudTh>Appointment type</MudTh><MudTh>Relationship</MudTh></HeaderContent>
-                    <RowTemplate><MudTd>@context.StartUtc.ToLocalTime().ToString("g")</MudTd><MudTd>@context.EndUtc.ToLocalTime().ToString("t")</MudTd><MudTd>@context.ProviderId</MudTd><MudTd>@context.LocationId</MudTd><MudTd>@context.AppointmentTypeId</MudTd><MudTd>@context.PatientRelationship</MudTd></RowTemplate>
+                    <RowTemplate><MudTd>@TimeZoneInfo.ConvertTime(context.StartUtc, PracticeTimeZone()).ToString("g")</MudTd><MudTd>@TimeZoneInfo.ConvertTime(context.EndUtc, PracticeTimeZone()).ToString("t")</MudTd><MudTd>@context.ProviderId</MudTd><MudTd>@context.LocationId</MudTd><MudTd>@context.AppointmentTypeId</MudTd><MudTd>@context.PatientRelationship</MudTd></RowTemplate>
                     <NoRecordsContent><MudText Color="Color.Secondary">No publishable slots match these filters.</MudText></NoRecordsContent>
                 </MudTable>
             </MudTabPanel>

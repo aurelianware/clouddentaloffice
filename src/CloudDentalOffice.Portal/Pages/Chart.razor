@@ -148,6 +148,9 @@
                     </MudText>
                     @if (_medicalInfo != null)
                     {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                            Medical history is not kept in Cloud Dental Office yet. Check the practice's current records and ask the patient before treatment.
+                        </MudAlert>
                         <MudGrid>
                             <MudItem xs="12" md="6">
                                 <MudPaper Class="pa-3" Style="background: var(--cdo-surface); border: 1px solid var(--cdo-error-line);">
@@ -164,7 +167,7 @@
                                     }
                                     else
                                     {
-                                        <MudText Typo="Typo.body2" Style="color: var(--cdo-text-subtle);">No known allergies</MudText>
+                                        <MudText Typo="Typo.body2" Style="color: var(--cdo-text-subtle);">Not recorded</MudText>
                                     }
                                 </MudPaper>
                             </MudItem>
@@ -187,7 +190,7 @@
                                     }
                                     else
                                     {
-                                        <MudText Typo="Typo.body2" Style="color: var(--cdo-text-subtle);">No medications listed</MudText>
+                                        <MudText Typo="Typo.body2" Style="color: var(--cdo-text-subtle);">Not recorded</MudText>
                                     }
                                 </MudPaper>
                             </MudItem>
