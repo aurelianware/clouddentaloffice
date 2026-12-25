@@ -78,18 +78,22 @@ The certificates must be ready first: add the CNAME records from `terraform outp
 
 ## Cut over
 
-Start with an empty database and import from Dentrix; no Azure data is copied. First confirm that nothing in Azure is still needed: **website bookings and Zocdoc messages that arrived there stay there.**
+Start with an empty database and import from Dentrix; no Azure data is copied.
+
+The Azure subscription was found disabled on 2026-12-25, so don't count on the old site being up, either to read from or to return to. **Website bookings and Zocdoc messages that arrived there stay there.** If any are still needed, re-enable the subscription first. Microsoft [deletes a cancelled subscription's data](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/cancel-azure-subscription) 30 to 90 days after cancellation, so decide this early.
+
+Until cutover, website bookings reach the practice only by email. Confirm that `RESEND_API_KEY`, `CONTACT_TO_EMAIL` and `CONTACT_FROM_EMAIL` are set for the website in Cloudflare Pages.
 
 1. A day before, lower the TTL of both host names to 5 minutes in Cloudflare.
-2. In the Azure Portal app, clear the website booking requests that still need an answer.
+2. Answer the website booking requests that arrived by email. If the Azure subscription has been re-enabled, clear the ones waiting in the old Portal too.
 3. Point both host names at `load_balancer_ip` with A records set to **DNS only**. Cloudflare's proxy would otherwise handle patient data without an agreement in place.
 4. Check both `/health/ready` addresses, sign in, and make one test booking from the website.
 5. Set `dns_live = true` and run `terraform apply`. This starts the outage alerts.
-6. Set the *Deploy to Azure Container Apps* workflow to disabled in GitHub Actions, or each merge keeps deploying there.
+6. Set the *Deploy to Azure Container Apps* workflow to disabled in GitHub Actions, or each merge keeps trying to deploy there. While the subscription is disabled, every run fails.
 
-**To go back**, restore the old DNS records and re-enable that workflow. Anything entered on Google Cloud in the meantime stays there and has to be re-entered.
+**If something goes wrong**, there is no old site to switch back to while Azure is disabled. Remove `CLOUDDENTAL_API_BASE` from the website's Cloudflare Pages settings and redeploy it, so bookings go to the practice by email, and keep using Dentrix while you fix it. A bad release can be undone by sending traffic to the previous Cloud Run revision. If Azure has been re-enabled, you can also restore the old DNS records and that workflow; anything entered on Google Cloud in the meantime has to be re-entered.
 
-Leave Azure in place until the practice has run on Google Cloud for a few weeks. Then export its database once, store the file somewhere encrypted, and close the subscription. Deleting it early can delete records you may be required to keep.
+Before the Azure data is deleted, decide whether it holds records you may be required to keep. If it does, re-enable the subscription, export the database once, and store the file somewhere encrypted. Then close the subscription.
 
 ## Not carried over
 
