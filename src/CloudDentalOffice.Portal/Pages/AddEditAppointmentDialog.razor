@@ -4,6 +4,7 @@
 @inject IPatientService PatientService
 @inject IProviderService ProviderService
 @inject ISnackbar Snackbar
+@inject PracticeTime PracticeTime
 
 <MudDialog Style="background: var(--cdo-surface); border: 1px solid var(--cdo-line);">
     <DialogContent>
@@ -193,7 +194,7 @@
 
         if (IsEditMode && ExistingAppointment != null)
         {
-            var localAppointmentDateTime = ExistingAppointment.AppointmentDateTime.ToLocalTime();
+            var localAppointmentDateTime = PracticeTime.ToLocal(ExistingAppointment.AppointmentDateTime);
 
             // Edit mode - load existing appointment
             _appointment = new Appointment
@@ -233,7 +234,7 @@
                 AppointmentType = "Exam"
             };
 
-            _appointmentDate = DateTime.Today;
+            _appointmentDate = PracticeTime.Today;
             _appointmentTime = TimeSpan.FromHours(9); // Default to 9 AM
         }
     }

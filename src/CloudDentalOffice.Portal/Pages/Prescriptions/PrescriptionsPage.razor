@@ -5,12 +5,24 @@
 @inject IPrescriptionService PrescriptionService
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
+@inject IWebHostEnvironment HostEnvironment
 
 <PageTitle>e-Prescribe - Cloud Dental Office</PageTitle>
 
+@if (!Simulated)
+{
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-4">
+    <PageHeader Title="e-Prescribe" Section="Clinical" />
+    <MudAlert Severity="Severity.Warning" role="alert">
+        Electronic prescribing is not connected. Nothing can be sent to a pharmacy from Cloud Dental Office, and nothing entered here before was sent. Use the practice's current prescribing method.
+    </MudAlert>
+</MudContainer>
+}
+else
+{
 <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-4">
 
-    <PageHeader Title="e-Prescribe" Subtitle="DoseSpot integration · Surescripts certified · EPCS enabled" Section="Clinical">
+    <PageHeader Title="e-Prescribe" Subtitle="Simulation for development only" Section="Clinical">
         <Actions>
             @if (_notifications.Any(n => !n.Acknowledged))
             {
@@ -35,6 +47,10 @@
             </MudButton>
         </Actions>
     </PageHeader>
+
+    <MudAlert Severity="Severity.Warning" Class="mb-4">
+        Simulation. The patients, pharmacies and history are made up, and nothing is sent to a pharmacy.
+    </MudAlert>
 
     @* ── Notifications Panel ── *@
     @if (_showNotifications && _notifications.Any())
@@ -339,3 +355,4 @@
                          SsoUrl="@_doseSpotSsoUrl" />
 
 </MudContainer>
+}

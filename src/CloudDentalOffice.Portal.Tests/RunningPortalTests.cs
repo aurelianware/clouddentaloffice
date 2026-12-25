@@ -50,6 +50,20 @@ public sealed class RunningPortalTests(RunningPortalFixture portal) : IClassFixt
     }
 
     [Fact]
+    public async Task Chart_says_medical_history_is_not_recorded_and_never_that_there_are_no_allergies()
+    {
+        var patientId = await portal.SeedSavedTreatmentPlanAsync();
+        using var http = new HttpClient();
+
+        var html = await http.GetStringAsync(new Uri(portal.EasyAuthUrl, $"/chart/{patientId}"));
+
+        Assert.Contains("Medical history is not kept in Cloud Dental Office yet", html);
+        Assert.Equal(2, html.Split(">Not recorded<").Length - 1);
+        Assert.DoesNotContain("No known allergies", html);
+        Assert.DoesNotContain("Penicillin", html);
+    }
+
+    [Fact]
     public async Task Http_client_handlers_inside_a_Blazor_circuit_forward_the_signed_in_staff_user()
     {
         using var playwright = await Playwright.CreateAsync();
@@ -217,7 +231,7 @@ public sealed class RunningPortalFixture : IAsyncLifetime
         Microsoft.EntityFrameworkCore.SqliteDbContextOptionsBuilderExtensions.UseSqlite(options, $"Data Source={_database}");
         await using var db = new CloudDentalOffice.Portal.Data.CloudDentalDbContext(options.Options);
         var patient = new CloudDentalOffice.Portal.Models.Patient { TenantId=TenantId, FirstName="Synthetic", LastName="Procedure Test" };
-        var provider = new CloudDentalOffice.Portal.Models.Provider { TenantId=TenantId, FirstName="Synthetic", LastName="Dentist", NPI="1999999984" };
+        var provider = new CloudDentalOffice.Portal.Models.Provider { TenantId=TenantId, FirstName="Synthetic", LastName="Dentist", NPI=$"1{Random.Shared.Next(100_000_000, 999_999_999)}" };
         db.AddRange(patient, provider);
         await db.SaveChangesAsync();
         db.Add(new CloudDentalOffice.Portal.Models.TreatmentPlan

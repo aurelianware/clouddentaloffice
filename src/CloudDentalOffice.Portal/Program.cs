@@ -335,6 +335,7 @@ builder.Services.AddHttpClient<IAppointmentService, AppointmentServiceHttpClient
     client.Timeout = TimeSpan.FromSeconds(30);
 }).AddHttpMessageHandler<SchedulingTenantAuthorizationHandler>();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<PracticeTime>();
 // Coverage verification: a worker keeps each upcoming appointment's dental coverage
 // checked. It reads the schedule with a per-tenant service token (there is no user).
 builder.Services.AddOptions<CoverageVerificationOptions>()
@@ -501,6 +502,9 @@ var jwtSettings = JwtSettings.Resolve(builder.Configuration, builder.Environment
 builder.Services.AddSingleton(jwtSettings);
 
 var app = builder.Build();
+
+// Fail at startup, not on the first booking, when the practice's time zone can't be resolved.
+_ = app.Services.GetRequiredService<PracticeTime>();
 
 if (jwtSettings.UsesEphemeralKey)
 {
