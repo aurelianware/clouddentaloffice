@@ -1,6 +1,6 @@
 resource "google_project_service" "apis" {
   for_each = toset([
-    "artifactregistry", "certificatemanager", "cloudresourcemanager", "compute", "dns", "iam",
+    "artifactregistry", "certificatemanager", "cloudresourcemanager", "cloudscheduler", "compute", "dns", "iam",
     "iamcredentials", "logging", "monitoring", "pubsub", "run", "secretmanager",
     "servicenetworking", "sqladmin", "sts",
   ])

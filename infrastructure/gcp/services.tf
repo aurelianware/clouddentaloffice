@@ -5,11 +5,18 @@ locals {
   services = var.deploy_services ? 1 : 0
   images   = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.images.repository_id}"
 
-  # Each password is supplied separately, as PGPASSWORD.
+  # Each password is supplied separately, as PGPASSWORD. At most 6 instances run at once,
+  # so the pools stay within the 50 connections the smallest database allows.
   database = {
     for name in ["portal", "scheduling", "intake"] : name =>
-    "Host=/cloudsql/${google_sql_database_instance.main.connection_name};Database=cdo_${name};Username=cdo_${name};Maximum Pool Size=20"
+    "Host=/cloudsql/${google_sql_database_instance.main.connection_name};Database=cdo_${name};Username=cdo_${name};Maximum Pool Size=6"
   }
+
+  # Zocdoc's webhooks reach scheduling through Pub/Sub, which can't wake a sleeping service.
+  zocdoc_webhooks = anytrue([
+    for key in keys(merge(lookup(var.extra_env, "intake", {}), lookup(var.extra_secret_env, "intake", {}))) :
+    startswith(key, "ZocdocWebhooks__")
+  ])
 
   pubsub = {
     ServiceBus__Provider        = "PubSub"
@@ -66,7 +73,7 @@ module "patient_api" {
   database_connection = google_sql_database_instance.main.connection_name
   invokers            = { scheduling = google_service_account.app["scheduling"].email }
   memory              = "1Gi"
-  max_instances       = 2
+  max_instances       = 1
   env                 = merge(local.portal_env, { BackgroundWorkers__Enabled = "false" })
   secret_env          = local.portal_secret_env
 }
@@ -84,9 +91,14 @@ module "scheduling" {
   invokers = {
     gateway = google_service_account.app["gateway"].email
     intake  = google_service_account.app["intake"].email
+    waker   = google_service_account.waker.email
   }
-  always_on     = true # consumes Pub/Sub and runs the daily search report
-  min_instances = 1
+  # Consumes Pub/Sub for as long as it is awake. It sleeps about 15 minutes after the last
+  # request. A website booking checks its time slot here first, so it wakes its own consumer;
+  # wake.tf covers retries and the daily search report.
+  always_on     = true
+  min_instances = local.zocdoc_webhooks ? 1 : 0
+  max_instances = 2
   startup_path  = "/health"
   liveness_path = "/health"
   env = merge(local.jwt, local.pubsub, {
@@ -117,9 +129,7 @@ module "gateway" {
   service_account = google_service_account.app["gateway"].email
   subnetwork      = google_compute_subnetwork.services.id
   invokers        = { portal = google_service_account.app["portal"].email }
-  min_instances   = 1 # every calendar load goes through it
   startup_path    = "/health"
-  liveness_path   = "/health"
   env = {
     ASPNETCORE_ENVIRONMENT                                                     = "Production"
     CloudRun__PrivateServices__0                                               = module.scheduling[0].uri
@@ -140,7 +150,7 @@ module "portal" {
   database_connection = google_sql_database_instance.main.connection_name
   memory              = "1Gi"
   always_on           = true
-  min_instances       = 1
+  min_instances       = var.dns_live ? 1 : 0 # sleeps until the practice uses it
   # Open pages live in one instance's memory, and Cloud Run's session affinity is only
   # best effort. One instance guarantees a dropped browser finds its page again.
   max_instances    = 1
@@ -172,8 +182,8 @@ module "intake" {
   service_account     = google_service_account.app["intake"].email
   subnetwork          = google_compute_subnetwork.services.id
   database_connection = google_sql_database_instance.main.connection_name
-  always_on           = true # delivers stored webhooks between requests
-  min_instances       = 1
+  always_on           = true # delivers stored webhooks between requests, for as long as it is awake
+  max_instances       = 2
   startup_path        = "/health/ready"
   liveness_path       = "/health/live"
   env = merge(local.pubsub, {

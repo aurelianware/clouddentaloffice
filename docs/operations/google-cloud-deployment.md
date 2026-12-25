@@ -15,7 +15,8 @@ internet ── load balancer (TLS) ─┬─ portal ─────────
 | Staff sign-in | The Portal signs staff in with Google and checks its allowlist on every request | Azure Container Apps did this in front of the app and passed the user in a header. Cloud Run doesn't, so anyone could send that header; the Portal ignores it here and refuses to start on Cloud Run in the old mode |
 | Private services | Callable only from the private network and only by the services listed in `services.tf`, each with a Google-issued identity | On Azure any app in the environment could call any other |
 | `patient-api` | The Portal image a second time, publishing only the internal patient lookup | Cloud Run publishes one port per service |
-| Portal instances | Exactly one | Open pages live in that instance's memory |
+| Portal instances | Exactly one, always running once `dns_live` is on | Open pages live in that instance's memory |
+| Other services | Sleep about 15 minutes after their last request; a scheduled job wakes scheduling and intake every three hours | Nobody pays for idle hours. The first request after a quiet spell waits a few seconds. Messages that fail are retried at the next wake-up. Turning on Zocdoc webhooks keeps scheduling running |
 | Live connections | Cut by Cloud Run after 60 minutes at most | The page reconnects by itself and keeps unsaved work |
 | Database logins | One per service, each limited to its own database | The public intake service can't reach patient records. On Azure every service used the administrator login |
 | Backups | Daily for 30 days, stored outside the region, plus recovery to any second of the last 7 days | Azure kept 7 days in one region |
@@ -74,22 +75,27 @@ The certificates must be ready first: add the CNAME records from `terraform outp
 - [ ] Leave an edit form open for over an hour. It reconnects and keeps the text.
 - [ ] In the intake service's request logs, the rate limit is per visitor: repeated calls from one computer get `429` while another still gets through.
 - [ ] Run `./restore-test.sh`. Repeat it every few months.
-- [ ] Set `database_high_availability = true`.
+- [ ] Set `database_tier = "db-custom-1-3840"` and apply (the database is offline for about a minute). The small one used for setup has [no uptime commitment and isn't meant for production](https://docs.cloud.google.com/sql/docs/postgres/instance-settings).
+- [ ] Optional: set `database_high_availability = true` for a standby database.
 
 ## Cut over
 
-Start with an empty database and import from Dentrix; no Azure data is copied. First confirm that nothing in Azure is still needed: **website bookings and Zocdoc messages that arrived there stay there.**
+Start with an empty database and import from Dentrix; no Azure data is copied.
+
+The Azure subscription was found disabled on 2026-12-25, so don't count on the old site being up, either to read from or to return to. **Website bookings and Zocdoc messages that arrived there stay there.** If any are still needed, re-enable the subscription first. Microsoft [deletes a cancelled subscription's data](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/cancel-azure-subscription) 30 to 90 days after cancellation, so decide this early.
+
+Until cutover, website bookings reach the practice only by email. Confirm that `RESEND_API_KEY`, `CONTACT_TO_EMAIL` and `CONTACT_FROM_EMAIL` are set for the website in Cloudflare Pages.
 
 1. A day before, lower the TTL of both host names to 5 minutes in Cloudflare.
-2. In the Azure Portal app, clear the website booking requests that still need an answer.
+2. Answer the website booking requests that arrived by email. If the Azure subscription has been re-enabled, clear the ones waiting in the old Portal too.
 3. Point both host names at `load_balancer_ip` with A records set to **DNS only**. Cloudflare's proxy would otherwise handle patient data without an agreement in place.
 4. Check both `/health/ready` addresses, sign in, and make one test booking from the website.
 5. Set `dns_live = true` and run `terraform apply`. This starts the outage alerts.
-6. Set the *Deploy to Azure Container Apps* workflow to disabled in GitHub Actions, or each merge keeps deploying there.
+6. Set the *Deploy to Azure Container Apps* workflow to disabled in GitHub Actions, or each merge keeps trying to deploy there. While the subscription is disabled, every run fails.
 
-**To go back**, restore the old DNS records and re-enable that workflow. Anything entered on Google Cloud in the meantime stays there and has to be re-entered.
+**If something goes wrong**, there is no old site to switch back to while Azure is disabled. Remove `CLOUDDENTAL_API_BASE` from the website's Cloudflare Pages settings and redeploy it, so bookings go to the practice by email, and keep using Dentrix while you fix it. A bad release can be undone by sending traffic to the previous Cloud Run revision. If Azure has been re-enabled, you can also restore the old DNS records and that workflow; anything entered on Google Cloud in the meantime has to be re-entered.
 
-Leave Azure in place until the practice has run on Google Cloud for a few weeks. Then export its database once, store the file somewhere encrypted, and close the subscription. Deleting it early can delete records you may be required to keep.
+Before the Azure data is deleted, decide whether it holds records you may be required to keep. If it does, re-enable the subscription, export the database once, and store the file somewhere encrypted. Then close the subscription.
 
 ## Not carried over
 
@@ -110,4 +116,18 @@ These ran on Azure and need a decision, not just a setting:
 
 ## Cost
 
-About **$245 a month** at list prices in us-west1, or about **$295** with the database standby. Always-on services are $155 of that (Portal, scheduling, intake), the database $55, the load balancer $20, and the rest $15. Checked December 2026 against [Cloud Run](https://cloud.google.com/run/pricing) and [Cloud SQL](https://cloud.google.com/sql/pricing) prices; the load balancer and small items are estimates. Set a [budget alert](https://console.cloud.google.com/billing/budgets).
+Estimates per month at list prices, checked December 2026 against [Cloud Run](https://cloud.google.com/run/pricing), [Cloud SQL](https://cloud.google.com/sql/pricing) and [load balancer](https://cloud.google.com/load-balancing/pricing) prices:
+
+| | Setup and testing | In daily use |
+|---|---|---|
+| Portal | $5 | $53 |
+| Scheduling, intake, gateway, patient lookup | $5 | $23 |
+| Cloud Run free allowance | -$5 | -$5 |
+| Database, with storage and backups | $31 | $55 |
+| Load balancer | $18 | $18 |
+| Images, logs, secrets and small items | $5 | $5 |
+| **Total** | **about $60** | **about $150** |
+
+The database amounts use Google's Iowa prices. The daily-use column assumes scheduling is awake about 200 hours a month and intake about 100. A standby database adds about $50, and Zocdoc webhooks about $35. The load balancer is only billed once `deploy_services` is on. Set a [budget alert](https://console.cloud.google.com/billing/budgets).
+
+A likely next saving is [Cloud Run instances](https://docs.cloud.google.com/run/docs/instances/create-and-manage-instances), about $6 a month for each service that stays on. They are in preview, and Google says [not to use previews with patient data](https://docs.cloud.google.com/docs/security/compliance/hipaa). Look again when they become generally available.
