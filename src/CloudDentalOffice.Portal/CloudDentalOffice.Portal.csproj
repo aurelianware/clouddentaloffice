@@ -37,6 +37,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Shared\CloudDentalOffice.CloudRun\CloudDentalOffice.CloudRun.csproj" />
     <ProjectReference Include="..\Shared\CloudDentalOffice.Contracts\CloudDentalOffice.Contracts.csproj" />
     <ProjectReference Include="..\Shared\CloudDentalOffice.Messaging\CloudDentalOffice.Messaging.csproj" />
   </ItemGroup>

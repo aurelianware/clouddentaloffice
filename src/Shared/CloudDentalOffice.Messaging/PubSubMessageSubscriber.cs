@@ -17,12 +17,19 @@ public sealed class PubSubMessageSubscriber(
     public const string DeadLetterReasonAttribute = "deadLetterReason";
     public const string DeadLetterDescriptionAttribute = "deadLetterDescription";
 
+    /// <summary>
+    /// Pub/Sub subscription IDs are unique per project, not per topic as on Service Bus,
+    /// where several topics each have a "scheduling" subscription. Prefixing the topic
+    /// keeps consumers from sharing one subscription and receiving each other's messages.
+    /// </summary>
+    public static string SubscriptionId(string topic, string subscription) => $"{topic}-{subscription}";
+
     public async Task RunAsync(string topic, string subscription, Func<IReceivedMessage, Task> handler,
         CancellationToken stoppingToken)
     {
         var subscriber = await new SubscriberClientBuilder
         {
-            SubscriptionName = SubscriptionName.FromProjectSubscription(options.PubSubProjectId!, subscription),
+            SubscriptionName = SubscriptionName.FromProjectSubscription(options.PubSubProjectId!, SubscriptionId(topic, subscription)),
             Settings = new SubscriberClient.Settings
             {
                 FlowControlSettings = new FlowControlSettings(maxOutstandingElementCount: 1, maxOutstandingByteCount: null)

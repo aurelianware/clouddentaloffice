@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using CloudDentalOffice.Contracts.Scheduling;
 using CloudDentalOffice.Contracts.Events;
+using CloudDentalOffice.CloudRun;
 using CloudDentalOffice.Messaging;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -30,6 +31,7 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c => c.SwaggerDoc("v1", new() { Title = "Scheduling Service", Version = "v1" }));
 builder.Services.AddHealthChecks();
 builder.Services.AddSchedulingIntegrations();
+builder.Services.AddCloudRunServiceIdentity(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IPatientAcquisitionService, PatientAcquisitionService>();
 builder.Services.AddOptions<SearchConsoleOptions>().Bind(builder.Configuration.GetSection(SearchConsoleOptions.SectionName))

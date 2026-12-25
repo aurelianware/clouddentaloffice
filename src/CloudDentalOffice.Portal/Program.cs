@@ -16,7 +16,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using MudBlazor;
 using MudBlazor.Services;
+using CloudDentalOffice.CloudRun;
 using CloudDentalOffice.Messaging;
+using Microsoft.AspNetCore.DataProtection;
 using CloudDentalOffice.Portal.Services.Stedi;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -103,6 +105,9 @@ authBuilder.AddJwtBearer();
 builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
     .Configure<JwtSettings>((options, jwtSettings) =>
         options.TokenValidationParameters = jwtSettings.CreateValidationParameters());
+
+// Google Cloud: the Portal signs staff in with Google itself (StaffAuth:Provider = Google).
+StaffGoogleSignIn.Add(builder, authBuilder);
 
 // Configure Azure AD Multi-tenant (if enabled)
 if (azureAdEnabled)
@@ -273,6 +278,17 @@ if (!builder.Environment.IsDevelopment())
             new Azure.Identity.DefaultAzureCredential());
     }
 }
+
+// Sign-in cookies and circuit tokens are encrypted with these keys. Keep them somewhere
+// durable so a deployment or restart doesn't sign everyone out.
+if (builder.Configuration["DataProtection:KeysDirectory"] is { Length: > 0 } keysDirectory)
+{
+    builder.Services.AddDataProtection()
+        .SetApplicationName("CloudDentalOffice.Portal")
+        .PersistKeysToFileSystem(new DirectoryInfo(keysDirectory));
+}
+
+builder.Services.AddCloudRunServiceIdentity(builder.Configuration);
 
 // Add application services
 // Patients live only in the Portal database. SchedulingService resolves Zocdoc patients

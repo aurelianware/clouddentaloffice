@@ -93,6 +93,11 @@ public sealed class RunningPortalTests(RunningPortalFixture portal) : IClassFixt
         var wrongKey = await http.SendAsync(MatchRequest(new Uri(portal.InternalUrl, path), "wrong-internal-service-key-1234567890"));
         var valid = await http.SendAsync(MatchRequest(new Uri(portal.InternalUrl, path), RunningPortalFixture.ServiceKey));
 
+        // Cloud Run passes its own host name, with no port, to the container's internal port.
+        var cloudRunHost = MatchRequest(new Uri(portal.InternalUrl, path), RunningPortalFixture.ServiceKey);
+        cloudRunHost.Headers.Host = "patient-api-abc.a.run.app";
+        Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(cloudRunHost)).StatusCode);
+
         Assert.Equal(HttpStatusCode.NotFound, viaPublicIngress.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, viaSpoofedHost.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, wrongKey.StatusCode);

@@ -54,6 +54,9 @@ context.Request.Headers.Remove(ContainerAppsStaffIdentity.PrincipalHeader);
             return Task.CompletedTask;
         }
 
+        // Cloud Run forwards its own host name without the container port. The socket has already
+        // proved this is the internal port, so give the endpoint's host match the real one.
+        context.Request.Host = new HostString(context.Request.Host.Host, port);
         return next(context);
     }
 
