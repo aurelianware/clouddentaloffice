@@ -214,6 +214,26 @@ public sealed class PrescriptionStartupTests
 
         Assert.Contains("Jwt:Key", error.Message);
     }
+
+    [Fact]
+    public async Task The_mock_provider_never_reports_a_prescription_sent_in_production()
+    {
+        using var factory = PrescriptionSecurityFactory.For("Production", PrescriptionSecurityFactory.JwtKey);
+        var a = await factory.SeedTenantAsync("tenant-a");
+        var client = factory.ClientFor("tenant-a");
+
+        var send = await client.PostAsJsonAsync($"/api/prescriptions/{a.PrescriptionId}/send", new { PrescriptionId = a.PrescriptionId });
+        var history = await client.GetAsync($"/api/prescriptions/patient/{a.PatientId}/medication-history?includeInactive=true");
+        var pharmacies = await client.GetAsync("/api/pharmacies/search?zipCode=85281");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, send.StatusCode);
+        Assert.Contains("Nothing was sent to a pharmacy", await send.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, history.StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, pharmacies.StatusCode);
+        var row = await factory.PrescriptionAsync(a.PrescriptionId);
+        Assert.Equal("Draft", row.Status);
+        Assert.Empty(row.AuditTrail);
+    }
 }
 
 public sealed class PrescriptionSecurityFactory : WebApplicationFactory<Program>

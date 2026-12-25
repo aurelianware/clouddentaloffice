@@ -29,6 +29,9 @@ public partial class PrescriptionsPage
 
     [Parameter] public Guid? PatientId { get; set; }
 
+    // The whole page is a simulation, so it only opens on a developer's machine.
+    private bool Simulated => HostEnvironment.IsDevelopment();
+
     private IEnumerable<PrescriptionDto> _filteredPrescriptions =>
         _prescriptionFilter == "active"
             ? _prescriptions.Where(p =>
@@ -64,6 +67,8 @@ public partial class PrescriptionsPage
 
     protected override async Task OnInitializedAsync()
     {
+        if (!Simulated) return;
+
         // Load current prescriber profile
         // TODO: Get from auth context
         try
@@ -237,7 +242,7 @@ public partial class PrescriptionsPage
             if (index >= 0)
                 _prescriptions[index] = result;
 
-            Snackbar.Add($"Sent: {prescription.DrugName} to {_selectedPharmacy?.Name ?? "pharmacy"}", Severity.Success);
+            Snackbar.Add($"Simulated only, not sent: {prescription.DrugName}", Severity.Warning);
         }
         catch (Exception ex)
         {

@@ -49,8 +49,12 @@ switch (erxProvider)
         });
         break;
 
-    default: // Mock for development
-        builder.Services.AddSingleton<IErxGateway, MockErxGateway>();
+    // The mock answers "sent" without sending anything, so it only ever runs in development and tests.
+    default:
+        if (builder.Environment.IsDevelopment() || builder.Environment.IsEnvironment("Testing"))
+            builder.Services.AddSingleton<IErxGateway, MockErxGateway>();
+        else
+            builder.Services.AddSingleton<IErxGateway, NotConnectedErxGateway>();
         break;
 }
 
@@ -147,6 +151,7 @@ if (app.Environment.IsDevelopment())
 // ── Middleware ───────────────────────────────────────────────────────────────
 
 app.UseCors();
+app.UseErxNotConnectedResponses();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapHealthChecks("/health");

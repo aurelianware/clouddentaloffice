@@ -3,6 +3,7 @@
 @inject IBookingRequestService BookingRequests
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject PracticeTime PracticeTime
 
 <PageTitle>Appointment Requests - Cloud Dental Office</PageTitle>
 
@@ -33,7 +34,7 @@
                     <MudTd DataLabel="Name">@context.Name</MudTd>
                     <MudTd DataLabel="Preferred contact">@BookingRequestDisplay.Contact(context)</MudTd>
                     <MudTd DataLabel="Patient">@context.PatientRelationship</MudTd>
-                    <MudTd DataLabel="Preferred time">@context.PreferredStartUtc.ToLocalTime().ToString("g")</MudTd>
+                    <MudTd DataLabel="Preferred time">@PracticeTime.ToLocal(context.PreferredStartUtc).ToString("g")</MudTd>
                     <MudTd DataLabel="Insurance">@BookingRequestDisplay.Insurance(context)</MudTd>
                     <MudTd DataLabel="Source">@BookingRequestDisplay.Acquisition(context)</MudTd>
                     <MudTd DataLabel="Age">@FormatAge(context.CreatedAt)</MudTd>

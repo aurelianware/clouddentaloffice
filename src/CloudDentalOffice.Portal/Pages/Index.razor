@@ -9,12 +9,13 @@
 @inject IDialogService DialogService
 @inject NavigationManager NavigationManager
 @inject ISnackbar Snackbar
+@inject PracticeTime PracticeTime
 @inject AuthenticationStateProvider AuthStateProvider
 
 <PageTitle>Home - Cloud Dental Office</PageTitle>
 
 <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-4">
-    <PageHeader Title="Home" Subtitle="@DateTime.Today.ToString("dddd, MMMM d")">
+    <PageHeader Title="Home" Subtitle="@PracticeTime.Today.ToString("dddd, MMMM d")">
         <Actions>
             <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" Href="/patients">
                 Add patient
@@ -81,7 +82,7 @@
                                     <div>
                                         <MudText Typo="Typo.body2" Style="color: var(--cdo-ink); font-weight: 600;">@GetPatientName(apt.PatientId)</MudText>
                                         <MudText Typo="Typo.caption" Style="color: var(--cdo-text-subtle);">
-                                            @apt.AppointmentDateTime.ToString("h:mm tt") · @apt.AppointmentType
+                                            @PracticeTime.ToLocal(apt.AppointmentDateTime).ToString("h:mm tt") · @apt.AppointmentType
                                         </MudText>
                                     </div>
                                     <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@GetAppointmentStatusColor(apt.Status)">@apt.Status</MudChip>
@@ -216,7 +217,7 @@
             // DbContext is NOT thread-safe and cannot handle parallel operations
             var patients = await PatientService.GetPatientsAsync();
             _patientNames = patients.ToDictionary(p => p.PatientId, p => p.FullName);
-            var appointments = await AppointmentService.GetAppointmentsAsync(DateTime.Today);
+            var appointments = await AppointmentService.GetAppointmentsAsync(PracticeTime.Today);
             var claims = await ClaimService.GetClaimsAsync();
             var treatmentPlans = await TreatmentPlanService.GetAllTreatmentPlansAsync();
 
@@ -227,7 +228,7 @@
             _todayAppointmentCount = appointments.Count;
             _confirmedCount = appointments.Count(a => a.Status == "Confirmed" || a.Status == "Checked-In");
             _recentAppointments = appointments
-                .Where(a => a.AppointmentDateTime >= DateTime.Now)
+                .Where(a => PracticeTime.ToLocal(a.AppointmentDateTime) >= PracticeTime.Now)
                 .OrderBy(a => a.AppointmentDateTime)
                 .ToList();
             

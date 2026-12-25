@@ -1,4 +1,6 @@
 FROM mcr.microsoft.com/dotnet/aspnet:8.0-alpine AS base
+# Alpine ships without time zone data, and practice hours and appointments need it.
+RUN apk add --no-cache tzdata
 WORKDIR /app
 
 FROM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS build

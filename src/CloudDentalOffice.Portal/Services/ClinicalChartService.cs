@@ -108,21 +108,10 @@ public class ClinicalChartService : IClinicalChartService
         };
     }
 
-    public async Task<PatientMedicalInfoDto> GetPatientMedicalInfoAsync(int patientId)
-    {
-        // TODO: Get actual medical info from patient record
-        await Task.CompletedTask;
-        
-        return new PatientMedicalInfoDto
-        {
-            Allergies = new List<string> { "Penicillin", "Latex" },
-            MedicalConditions = new List<string> { "Hypertension", "Type 2 Diabetes" },
-            Medications = new List<string> { "Lisinopril 10mg", "Metformin 500mg" },
-            BloodPressure = "120/80",
-            HeartRate = 72,
-            Temperature = 98.6m
-        };
-    }
+    // There is nowhere to record medical history yet, so nothing is on file for any patient.
+    // Never fill this with sample values: staff treat what the chart shows as the patient's own.
+    public Task<PatientMedicalInfoDto> GetPatientMedicalInfoAsync(int patientId) =>
+        Task.FromResult(new PatientMedicalInfoDto());
 
     public async Task<Dictionary<string, List<ToothProcedureDto>>> GetToothChartDataAsync(int patientId)
     {

@@ -62,6 +62,10 @@ public class EdiX12Service : IEdiX12Service
             throw new InvalidOperationException(
                 $"Claim {claim.ClaimNumber} needs a valid 10-digit NPI for {fullClaim.Provider.FullName} under Providers.");
 
+        var coverage = fullClaim.PatientInsurance;
+        var relationshipCode = PatientRelationshipCode(fullClaim.ClaimNumber, coverage);
+        var patientIsSubscriber = relationshipCode == SelfRelationshipCode;
+
         var x12 = new StringBuilder();
 
         // Generate unique control numbers
@@ -106,19 +110,30 @@ public class EdiX12Service : IEdiX12Service
         x12.Append($"REF{ELEMENT_SEPARATOR}EI{ELEMENT_SEPARATOR}{practice.TaxId}{SEGMENT_TERMINATOR}");
 
         // 2000B Loop - Subscriber Hierarchical Level
-        x12.Append($"HL{ELEMENT_SEPARATOR}2{ELEMENT_SEPARATOR}1{ELEMENT_SEPARATOR}22{ELEMENT_SEPARATOR}0{SEGMENT_TERMINATOR}");
-        x12.Append($"SBR{ELEMENT_SEPARATOR}P{ELEMENT_SEPARATOR}18{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}MB{SEGMENT_TERMINATOR}");
+        x12.Append($"HL{ELEMENT_SEPARATOR}2{ELEMENT_SEPARATOR}1{ELEMENT_SEPARATOR}22{ELEMENT_SEPARATOR}{(patientIsSubscriber ? "0" : "1")}{SEGMENT_TERMINATOR}");
+        x12.Append($"SBR{ELEMENT_SEPARATOR}P{ELEMENT_SEPARATOR}{(patientIsSubscriber ? SelfRelationshipCode : "")}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}MB{SEGMENT_TERMINATOR}");
 
-        // 2010BA Loop - Subscriber Name (Assuming patient is subscriber for now)
-        var patientName = $"{fullClaim.Patient.LastName}{ELEMENT_SEPARATOR}{fullClaim.Patient.FirstName}";
-        var memberId = fullClaim.PatientInsurance.MemberId ?? fullClaim.Patient.PatientId.ToString();
-        x12.Append($"NM1{ELEMENT_SEPARATOR}IL{ELEMENT_SEPARATOR}1{ELEMENT_SEPARATOR}{patientName}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}MI{ELEMENT_SEPARATOR}{memberId}{SEGMENT_TERMINATOR}");
-        x12.Append($"N3{ELEMENT_SEPARATOR}{fullClaim.Patient.Address1 ?? "UNKNOWN"}{SEGMENT_TERMINATOR}");
-        x12.Append($"N4{ELEMENT_SEPARATOR}{fullClaim.Patient.City ?? "UNKNOWN"}{ELEMENT_SEPARATOR}{fullClaim.Patient.State ?? "CA"}{ELEMENT_SEPARATOR}{fullClaim.Patient.ZipCode ?? "00000"}{SEGMENT_TERMINATOR}");
-        x12.Append($"DMG{ELEMENT_SEPARATOR}D8{ELEMENT_SEPARATOR}{fullClaim.Patient.DateOfBirth:yyyyMMdd}{ELEMENT_SEPARATOR}{(fullClaim.Patient.Gender == "Male" ? "M" : "F")}{SEGMENT_TERMINATOR}");
+        // 2010BA Loop - Subscriber Name. Address and demographics belong here only when the patient is the subscriber.
+        var patientName = $"{Value(fullClaim.Patient.LastName)}{ELEMENT_SEPARATOR}{Value(fullClaim.Patient.FirstName)}";
+        var subscriberName = patientIsSubscriber
+            ? patientName
+            : $"{Value(coverage.SubscriberLastName!)}{ELEMENT_SEPARATOR}{Value(coverage.SubscriberFirstName!)}";
+        var memberId = coverage.MemberId ?? fullClaim.Patient.PatientId.ToString();
+        x12.Append($"NM1{ELEMENT_SEPARATOR}IL{ELEMENT_SEPARATOR}1{ELEMENT_SEPARATOR}{subscriberName}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}MI{ELEMENT_SEPARATOR}{memberId}{SEGMENT_TERMINATOR}");
+        if (patientIsSubscriber)
+            AppendPatientDemographics(x12, fullClaim.Patient);
 
         // 2010BB Loop - Payer Name
         x12.Append($"NM1{ELEMENT_SEPARATOR}PR{ELEMENT_SEPARATOR}2{ELEMENT_SEPARATOR}{fullClaim.PatientInsurance.InsurancePlan.PayerName}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}{ELEMENT_SEPARATOR}PI{ELEMENT_SEPARATOR}{receiverIdentifier}{SEGMENT_TERMINATOR}");
+
+        // 2000C / 2010CA Loops - Patient, sent only when someone else holds the policy
+        if (!patientIsSubscriber)
+        {
+            x12.Append($"HL{ELEMENT_SEPARATOR}3{ELEMENT_SEPARATOR}2{ELEMENT_SEPARATOR}23{ELEMENT_SEPARATOR}0{SEGMENT_TERMINATOR}");
+            x12.Append($"PAT{ELEMENT_SEPARATOR}{relationshipCode}{SEGMENT_TERMINATOR}");
+            x12.Append($"NM1{ELEMENT_SEPARATOR}QC{ELEMENT_SEPARATOR}1{ELEMENT_SEPARATOR}{patientName}{SEGMENT_TERMINATOR}");
+            AppendPatientDemographics(x12, fullClaim.Patient);
+        }
 
         // 2300 Loop - Claim Information
         var claimAmount = fullClaim.TotalChargeAmount.ToString("F2");
@@ -157,6 +172,48 @@ public class EdiX12Service : IEdiX12Service
             fullClaim.ClaimNumber, segmentCount);
 
         return x12.ToString();
+    }
+
+    private const string SelfRelationshipCode = "18";
+
+    /// <summary>
+    /// The X12 code for the patient's relationship to the policyholder. A claim whose coverage
+    /// doesn't say clearly who holds the policy is refused rather than sent as the patient's own.
+    /// </summary>
+    private static string PatientRelationshipCode(string claimNumber, PatientInsurance coverage)
+    {
+        var hasSubscriberName = !string.IsNullOrWhiteSpace(coverage.SubscriberFirstName) &&
+                                !string.IsNullOrWhiteSpace(coverage.SubscriberLastName);
+        var code = coverage.RelationshipToSubscriber?.Trim().ToUpperInvariant() switch
+        {
+            "SELF" => SelfRelationshipCode,
+            // Coverage saved without a relationship is the patient's own, unless it names a policyholder.
+            null or "" when string.IsNullOrWhiteSpace(coverage.SubscriberFirstName) &&
+                            string.IsNullOrWhiteSpace(coverage.SubscriberLastName) => SelfRelationshipCode,
+            "SPOUSE" => "01",
+            "CHILD" => "19",
+            "OTHER" => "G8",
+            _ => throw new InvalidOperationException(
+                $"Claim {claimNumber} needs the patient's relationship to the policyholder on the insurance record.")
+        };
+        if (code != SelfRelationshipCode && !hasSubscriberName)
+            throw new InvalidOperationException(
+                $"Claim {claimNumber} needs the policyholder's first and last name on the insurance record.");
+        return code;
+    }
+
+    private static void AppendPatientDemographics(StringBuilder x12, Patient patient)
+    {
+        // DMG03 takes only M, F or U; anything else on file is sent as unknown, never guessed.
+        var sex = patient.Gender?.Trim().ToUpperInvariant() switch
+        {
+            "M" or "MALE" => "M",
+            "F" or "FEMALE" => "F",
+            _ => "U"
+        };
+        x12.Append($"N3{ELEMENT_SEPARATOR}{patient.Address1 ?? "UNKNOWN"}{SEGMENT_TERMINATOR}");
+        x12.Append($"N4{ELEMENT_SEPARATOR}{patient.City ?? "UNKNOWN"}{ELEMENT_SEPARATOR}{patient.State ?? "CA"}{ELEMENT_SEPARATOR}{patient.ZipCode ?? "00000"}{SEGMENT_TERMINATOR}");
+        x12.Append($"DMG{ELEMENT_SEPARATOR}D8{ELEMENT_SEPARATOR}{patient.DateOfBirth:yyyyMMdd}{ELEMENT_SEPARATOR}{sex}{SEGMENT_TERMINATOR}");
     }
 
     private string BuildISASegment(string senderId, string receiverId, string controlNumber)

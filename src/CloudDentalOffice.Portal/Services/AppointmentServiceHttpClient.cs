@@ -23,6 +23,7 @@ public sealed class AppointmentServiceHttpClient(
     HttpClient http,
     ITenantProvider tenantProvider,
     IPatientService patientService,
+    PracticeTime practiceTime,
     ILogger<AppointmentServiceHttpClient> logger,
     IReviewOutreachScheduler? reviewOutreachScheduler = null) : IAppointmentService
 {
@@ -37,9 +38,8 @@ public sealed class AppointmentServiceHttpClient(
 
     public async Task<List<Appointment>> GetAppointmentsAsync(DateTime date)
     {
-        var localStart = DateTime.SpecifyKind(date.Date, DateTimeKind.Local);
-        var from = localStart.ToUniversalTime();
-        var to = localStart.AddDays(1).ToUniversalTime();
+        var from = practiceTime.ToUtc(date.Date);
+        var to = practiceTime.ToUtc(date.Date.AddDays(1));
         var url = $"/api/appointments?from={Uri.EscapeDataString(from.ToString("O"))}&to={Uri.EscapeDataString(to.ToString("O"))}";
 
         var dtos = await http.GetFromJsonAsync<List<AppointmentDto>>(url, Json) ?? [];
@@ -167,12 +167,12 @@ public sealed class AppointmentServiceHttpClient(
         _ => SchedStatus.Scheduled
     };
 
-    private static DateTime NormalizeToUtc(DateTime value) => value.Kind switch
+    private DateTime NormalizeToUtc(DateTime value) => value.Kind switch
     {
         DateTimeKind.Utc => value,
         DateTimeKind.Local => value.ToUniversalTime(),
-        // UI inputs are local wall-clock time with an unspecified kind.
-        _ => DateTime.SpecifyKind(value, DateTimeKind.Local).ToUniversalTime()
+        // UI inputs are the practice's wall-clock time with an unspecified kind.
+        _ => practiceTime.ToUtc(value)
     };
 
     private static DateTime EnsureUtc(DateTime value) =>
