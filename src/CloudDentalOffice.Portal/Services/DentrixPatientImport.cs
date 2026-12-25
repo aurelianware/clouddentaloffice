@@ -25,7 +25,14 @@ public sealed record PatientImportPreview(IReadOnlyList<ImportedPatient> Patient
     IReadOnlyList<string> RecognizedColumns, IReadOnlyList<string> IgnoredColumns);
 
 public sealed record PatientImportResult(int Created, int Updated, int CoveragesAdded, int CoveragesUpdated,
-    int CoveragesReplaced, int PlansCreated, IReadOnlyList<ImportIssue> Issues, int CoveragesUnchanged = 0);
+    int CoveragesReplaced, int PlansCreated, IReadOnlyList<ImportIssue> Issues, int CoveragesUnchanged = 0)
+{
+    public string PatientSummary => $"Imported {Created} new and updated {Updated} existing patients. Insurance: {CoveragesAdded} added, " +
+        $"{CoveragesUpdated} updated, {CoveragesReplaced} replaced. {PlansCreated} payers added to your payer list.";
+
+    public string InsuranceSummary => $"Insurance: {CoveragesAdded} added, {CoveragesUpdated} updated, {CoveragesReplaced} replaced, " +
+        $"{CoveragesUnchanged} already current. {PlansCreated} payers added to your payer list.";
+}
 
 /// <summary>
 /// Reads a Dentrix patient export (Office Manager data export or a saved report as CSV).
@@ -300,7 +307,8 @@ public sealed class DentrixPatientImportService(
 
     public DateTime Today => time.GetLocalNow().Date;
 
-    public async Task<PatientImportResult> ImportAsync(PatientImportPreview preview, CancellationToken cancellationToken = default)
+    public async Task<PatientImportResult> ImportAsync(PatientImportPreview preview,
+        ImportTarget target = ImportTarget.Live, ImportFile? file = null, CancellationToken cancellationToken = default)
     {
         RequireStaff();
         if (preview.Patients.Count is < 1 or > DentrixPatientCsv.MaxRows)
@@ -310,8 +318,10 @@ public sealed class DentrixPatientImportService(
         var issues = new List<ImportIssue>();
         int created = 0, updated = 0, added = 0, changed = 0, replaced = 0;
 
-        await using var db = new CloudDentalDbContext(options, tenant);
+        var practice = TrialCopyTenant.For(tenant, target);
+        await using var db = new CloudDentalDbContext(options, practice);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await ImportRunService.RequireUnlockedAsync(db, cancellationToken);
         var links = await db.ImportedRecordLinks
             .Where(x => x.Source == ImportSources.Dentrix && x.EntityType == ImportedEntityTypes.Patient)
             .ToDictionaryAsync(x => x.ExternalId, StringComparer.OrdinalIgnoreCase, cancellationToken);
@@ -343,7 +353,7 @@ public sealed class DentrixPatientImportService(
             }
             else
             {
-                patient = new Patient { TenantId = tenant.TenantId, CreatedDate = now, CreatedBy = "Dentrix import" };
+                patient = new Patient { TenantId = practice.TenantId, CreatedDate = now, CreatedBy = "Dentrix import" };
                 db.Patients.Add(patient);
                 created++;
             }
@@ -365,28 +375,32 @@ public sealed class DentrixPatientImportService(
             {
                 db.ImportedRecordLinks.Add(new ImportedRecordLink
                 {
-                    TenantId = tenant.TenantId, Source = ImportSources.Dentrix, EntityType = ImportedEntityTypes.Patient,
+                    TenantId = practice.TenantId, Source = ImportSources.Dentrix, EntityType = ImportedEntityTypes.Patient,
                     ExternalId = source.ChartNumber ?? source.NameKey, LocalId = patient.PatientId, ImportedAt = now
                 });
             }
 
             foreach (var coverage in source.Coverages)
             {
-                var (outcome, problem) = await UpsertCoverageAsync(db, patient, coverage, plans, now, today, cancellationToken);
+                var (outcome, problem) = await UpsertCoverageAsync(db, practice.TenantId, patient, coverage, plans, now, today, cancellationToken);
                 if (problem is not null) issues.Add(new(source.Row, source.ChartNumber, problem));
                 Count(outcome, ref added, ref changed, ref replaced);
             }
         }
+        var plansCreated = plans.Count - planCount;
+        var result = new PatientImportResult(created, updated, added, changed, replaced, plansCreated, issues);
+        ImportRunService.Record(db, practice, ImportRunKinds.Patients, file, preview.Patients.Count, result.PatientSummary,
+            preview.Issues.Concat(issues).OrderBy(i => i.Row).ToList(), now);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        var plansCreated = plans.Count - planCount;
 
         logger.LogInformation("Dentrix patient import for tenant {TenantId}: {Created} created, {Updated} updated, {Added} coverages added, {Changed} updated, {Replaced} replaced, {Plans} plans created",
-            ClaimLifecycleMapper.SanitizeForLog(tenant.TenantId), created, updated, added, changed, replaced, plansCreated);
-        return new(created, updated, added, changed, replaced, plansCreated, issues);
+            ClaimLifecycleMapper.SanitizeForLog(practice.TenantId), created, updated, added, changed, replaced, plansCreated);
+        return result;
     }
 
-    public async Task<PatientImportResult> ImportCoveragesAsync(InsuranceImportPreview preview, CancellationToken cancellationToken = default)
+    public async Task<PatientImportResult> ImportCoveragesAsync(InsuranceImportPreview preview,
+        ImportTarget target = ImportTarget.Live, ImportFile? file = null, CancellationToken cancellationToken = default)
     {
         RequireStaff();
         if (preview.Rows.Count is < 1 or > DentrixInsuranceCsv.MaxRows)
@@ -396,32 +410,16 @@ public sealed class DentrixPatientImportService(
         var issues = new List<ImportIssue>();
         int added = 0, changed = 0, replaced = 0, unchanged = 0;
 
-        await using var db = new CloudDentalDbContext(options, tenant);
+        var practice = TrialCopyTenant.For(tenant, target);
+        await using var db = new CloudDentalDbContext(options, practice);
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await ImportRunService.RequireUnlockedAsync(db, cancellationToken);
         var patients = await db.Patients.Include(p => p.Insurances).ToListAsync(cancellationToken);
-        var byChart = (await db.ImportedRecordLinks
-                .Where(x => x.Source == ImportSources.Dentrix && x.EntityType == ImportedEntityTypes.Patient)
-                .ToListAsync(cancellationToken))
-            .Join(patients, l => l.LocalId, p => p.PatientId, (l, p) => (l.ExternalId, p))
-            .ToDictionary(x => x.ExternalId, x => x.p, StringComparer.OrdinalIgnoreCase);
-        var byName = patients.ToLookup(p => (p.LastName.Trim().ToLowerInvariant(),
-            DentrixInsuranceCsv.FirstWord(p.FirstName).ToLowerInvariant(), p.DateOfBirth.Date));
         // A dependent's subscriber is often a patient too; their record supplies the birth date the report lacks.
         var byPersonName = patients.ToLookup(p => (p.LastName.Trim().ToLowerInvariant(), DentrixInsuranceCsv.FirstWord(p.FirstName).ToLowerInvariant()));
         var plans = await db.InsurancePlans.ToListAsync(cancellationToken);
         var planCount = plans.Count;
-
-        var matched = new List<(ImportedPatientCoverage Row, Patient Patient)>();
-        foreach (var row in preview.Rows)
-        {
-            if (row.ChartNumber is { } chart && byChart.TryGetValue(chart, out var linked)) { matched.Add((row, linked)); continue; }
-            var candidates = byName[(row.PatientLastName.Trim().ToLowerInvariant(),
-                DentrixInsuranceCsv.FirstWord(row.PatientFirstName).ToLowerInvariant(), row.PatientDateOfBirth)].ToList();
-            if (candidates.Count == 1) matched.Add((row, candidates[0]));
-            else issues.Add(new(row.Row, row.ChartNumber, candidates.Count == 0
-                ? "Skipped: no patient with this name and birth date. Import the patient list first."
-                : "Skipped: more than one patient has this name and birth date."));
-        }
+        var matched = await MatchRowsAsync(db, preview.Rows, patients, issues, cancellationToken);
 
         foreach (var group in matched.GroupBy(x => x.Patient))
         {
@@ -452,19 +450,47 @@ public sealed class DentrixPatientImportService(
                 if (coverage is { Relationship: not CoverageRelationships.Self, SubscriberDateOfBirth: null, SubscriberLastName: { } subscriberLast, SubscriberFirstName: { } subscriberFirst } &&
                     byPersonName[(subscriberLast.Trim().ToLowerInvariant(), DentrixInsuranceCsv.FirstWord(subscriberFirst).ToLowerInvariant())].ToList() is [var subscriber])
                     coverage = coverage with { SubscriberDateOfBirth = subscriber.DateOfBirth.Date };
-                var (outcome, problem) = await UpsertCoverageAsync(db, patient, coverage, plans, now, today, cancellationToken);
+                var (outcome, problem) = await UpsertCoverageAsync(db, practice.TenantId, patient, coverage, plans, now, today, cancellationToken);
                 if (problem is not null) issues.Add(new(row.Row, row.ChartNumber, problem));
                 if (outcome == CoverageOutcome.Unchanged) unchanged++;
                 Count(outcome, ref added, ref changed, ref replaced);
             }
         }
+        var plansCreated = plans.Count - planCount;
+        var result = new PatientImportResult(0, 0, added, changed, replaced, plansCreated, issues.OrderBy(i => i.Row).ToList(), unchanged);
+        ImportRunService.Record(db, practice, ImportRunKinds.Insurance, file, preview.Rows.Count, result.InsuranceSummary,
+            preview.Issues.Concat(issues).OrderBy(i => i.Row).ToList(), now);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        var plansCreated = plans.Count - planCount;
 
         logger.LogInformation("Dentrix insurance import for tenant {TenantId}: {Added} coverages added, {Changed} updated, {Replaced} replaced, {Plans} plans created, {Issues} issues",
-            ClaimLifecycleMapper.SanitizeForLog(tenant.TenantId), added, changed, replaced, plansCreated, issues.Count);
-        return new(0, 0, added, changed, replaced, plansCreated, issues.OrderBy(i => i.Row).ToList(), unchanged);
+            ClaimLifecycleMapper.SanitizeForLog(practice.TenantId), added, changed, replaced, plansCreated, issues.Count);
+        return result;
+    }
+
+    /// <summary>Finds each insurance row's patient by chart number, otherwise by name and birth date. Rows without one go to <paramref name="issues"/>.</summary>
+    internal static async Task<List<(ImportedPatientCoverage Row, Patient Patient)>> MatchRowsAsync(CloudDentalDbContext db,
+        IReadOnlyList<ImportedPatientCoverage> rows, IReadOnlyList<Patient> patients, List<ImportIssue> issues, CancellationToken cancellationToken)
+    {
+        var byChart = (await db.ImportedRecordLinks
+                .Where(x => x.Source == ImportSources.Dentrix && x.EntityType == ImportedEntityTypes.Patient)
+                .ToListAsync(cancellationToken))
+            .Join(patients, l => l.LocalId, p => p.PatientId, (l, p) => (l.ExternalId, p))
+            .ToDictionary(x => x.ExternalId, x => x.p, StringComparer.OrdinalIgnoreCase);
+        var byName = patients.ToLookup(p => (p.LastName.Trim().ToLowerInvariant(),
+            DentrixInsuranceCsv.FirstWord(p.FirstName).ToLowerInvariant(), p.DateOfBirth.Date));
+        var matched = new List<(ImportedPatientCoverage Row, Patient Patient)>();
+        foreach (var row in rows)
+        {
+            if (row.ChartNumber is { } chart && byChart.TryGetValue(chart, out var linked)) { matched.Add((row, linked)); continue; }
+            var candidates = byName[(row.PatientLastName.Trim().ToLowerInvariant(),
+                DentrixInsuranceCsv.FirstWord(row.PatientFirstName).ToLowerInvariant(), row.PatientDateOfBirth)].ToList();
+            if (candidates.Count == 1) matched.Add((row, candidates[0]));
+            else issues.Add(new(row.Row, row.ChartNumber, candidates.Count == 0
+                ? "Skipped: no patient with this name and birth date. Import the patient list first."
+                : "Skipped: more than one patient has this name and birth date."));
+        }
+        return matched;
     }
 
     private enum CoverageOutcome { Skipped, Unchanged, Added, Updated, Replaced }
@@ -477,7 +503,7 @@ public sealed class DentrixPatientImportService(
     }
 
     /// <summary>Adds or updates one coverage slot. New payers are appended to <paramref name="plans"/>.</summary>
-    private async Task<(CoverageOutcome, string?)> UpsertCoverageAsync(CloudDentalDbContext db, Patient patient,
+    private async Task<(CoverageOutcome, string?)> UpsertCoverageAsync(CloudDentalDbContext db, string tenantId, Patient patient,
         ImportedCoverage coverage, List<InsurancePlan> plans, DateTime now, DateTime today, CancellationToken cancellationToken)
     {
         var label = coverage.SequenceNumber == 1 ? "Primary" : "Secondary";
@@ -493,7 +519,7 @@ public sealed class DentrixPatientImportService(
             ?? plans.FirstOrDefault(p => p.PayerId.Equals(coverage.PayerId, StringComparison.OrdinalIgnoreCase));
         if (plan is null)
         {
-            plan = new InsurancePlan { TenantId = tenant.TenantId, PayerId = coverage.PayerId, PayerName = coverage.CarrierName, CreatedDate = now };
+            plan = new InsurancePlan { TenantId = tenantId, PayerId = coverage.PayerId, PayerName = coverage.CarrierName, CreatedDate = now };
             db.InsurancePlans.Add(plan);
             plans.Add(plan);
         }
@@ -544,7 +570,7 @@ public sealed class DentrixPatientImportService(
         }
         var insurance = new PatientInsurance
         {
-            TenantId = tenant.TenantId, PatientId = patient.PatientId, InsurancePlan = plan,
+            TenantId = tenantId, PatientId = patient.PatientId, InsurancePlan = plan,
             MemberId = input.MemberId, GroupNumber = input.GroupNumber, SequenceNumber = input.SequenceNumber,
             RelationshipToSubscriber = input.RelationshipToSubscriber,
             SubscriberFirstName = input.SubscriberFirstName, SubscriberLastName = input.SubscriberLastName,

@@ -4,6 +4,32 @@ Staff open **Patients → Import from Dentrix** (`/dentrix-import`), choose one
 Dentrix patient export (CSV, up to 20 MB and 20,000 patients), review the
 preview and import it.
 
+## Trial copy, comparison, history and the go-live lock
+
+Staff choose where to import: the **trial copy** (the default) or the **live practice**.
+
+- **Trial copy.** The same database under the tenant ID `{practice}~trial`, which nobody signs in as, so trial
+  records never reach the live patient list, schedule or billing. **Empty the trial copy** deletes its patients,
+  plans and links, and keeps its history. The page shows its counts and issues; there is no way yet to browse
+  trial patients as if they were live.
+- **Compare.** Choose the same kind of report and compare instead of importing. It lists people or plans in only
+  one place, and names the fields that differ without showing their values. Use the full patient report, because
+  anyone missing from it is listed. Staff can also type the patient totals Dentrix shows on screen, which catches
+  patients the export left out. Comparing changes nothing except the history. Patients added in CDO first are not
+  counted as differences.
+- **History.** Every completed import and comparison is saved (`ImportRuns`) with the file name, a SHA-256 of the
+  file, who ran it, when, the row count, the result and the rows to review. Issues hold row and chart numbers,
+  never names. Import history is saved in the same transaction as the data, so a failed import leaves no entry.
+  Fee schedule imports are recorded too, in the live practice's history.
+- **Go-live lock.** An administrator locks imports on the first day the practice works in CDO (`ImportLocks`).
+  Patient and insurance imports into the live practice are then refused, because an import replaces names, birth
+  dates, statuses, addresses and coverage with Dentrix's values. Comparing, the trial copy and fee schedules still
+  work. An administrator can unlock.
+
+An import can't be undone. Rehearse it in the trial copy first.
+
+SQLite migration: `AddImportRuns`. `EnsureCreated` PostgreSQL installations get both tables at startup.
+
 ## What the export needs
 
 Dentrix lets the practice choose and order export columns, so the importer

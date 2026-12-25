@@ -49,6 +49,7 @@
 
 @code {
     private List<FeeSchedulePreview> _preview = [];
+    private readonly Dictionary<string, ImportFile> _files = [];
     private List<PracticeFeeSchedule> _stored = [];
     private string? _default;
     private string? _message;
@@ -67,11 +68,15 @@
         try
         {
             var parsed = new List<FeeSchedulePreview>();
+            _files.Clear();
             foreach (var file in args.GetMultipleFiles(20))
             {
                 await using var stream = file.OpenReadStream(2 * 1024 * 1024);
                 using var reader = new StreamReader(stream);
-                parsed.Add(DentrixFeeScheduleCsv.Parse(await reader.ReadToEndAsync()));
+                var csv = await reader.ReadToEndAsync();
+                var schedule = DentrixFeeScheduleCsv.Parse(csv);
+                parsed.Add(schedule);
+                _files[schedule.Name] = ImportFile.From(file.Name, csv);
             }
             if (parsed.Select(x => x.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != parsed.Count)
                 throw new FormatException("Selected files contain duplicate schedule names.");
@@ -85,7 +90,7 @@
         _busy = true;
         try
         {
-            await Schedules.ImportAsync(_preview, string.IsNullOrWhiteSpace(_default) ? null : _default);
+            await Schedules.ImportAsync(_preview, string.IsNullOrWhiteSpace(_default) ? null : _default, _files);
             _stored = await Schedules.ListAsync();
             _message = $"Imported {_preview.Count} schedules. The practice default applies to newly selected procedure lines.";
             _severity = Severity.Success; _preview = []; _default = null;

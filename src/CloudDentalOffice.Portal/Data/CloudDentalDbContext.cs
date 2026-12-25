@@ -27,6 +27,8 @@ public class CloudDentalDbContext : DbContext
 
     public DbSet<PracticeFeeSchedule> PracticeFeeSchedules => Set<PracticeFeeSchedule>();
     public DbSet<ImportedRecordLink> ImportedRecordLinks => Set<ImportedRecordLink>();
+    public DbSet<ImportRun> ImportRuns => Set<ImportRun>();
+    public DbSet<ImportLock> ImportLocks => Set<ImportLock>();
 
     // DbSets
     public DbSet<TenantRegistry> Tenants => Set<TenantRegistry>();
@@ -83,6 +85,18 @@ public class CloudDentalDbContext : DbContext
         {
             entity.HasIndex(x => new { x.TenantId, x.Source, x.EntityType, x.ExternalId }).IsUnique();
             entity.HasIndex(x => new { x.TenantId, x.Source, x.EntityType, x.LocalId }).IsUnique();
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        });
+        ConfigureTenantEntity<ImportRun>(modelBuilder);
+        modelBuilder.Entity<ImportRun>(entity =>
+        {
+            entity.HasIndex(x => new { x.TenantId, x.RanAt });
+            entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
+        });
+        ConfigureTenantEntity<ImportLock>(modelBuilder);
+        modelBuilder.Entity<ImportLock>(entity =>
+        {
+            entity.HasIndex(x => x.TenantId).IsUnique();
             entity.HasQueryFilter(x => x.TenantId == CurrentTenantId);
         });
         ConfigureTenantEntity<Patient>(modelBuilder);
